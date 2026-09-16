@@ -33,6 +33,13 @@ enum class ShortfallReason {
     OUT_OF_STOCK,
     /** No store returned a listing for this card at all. */
     NOT_STOCKED,
+    /**
+     * In-stock listings existed, but the user's own order-plan exclusions (an excluded store, or
+     * every remaining version excluded) removed them. Distinct from the others on purpose: it's the
+     * one shortfall the user can undo instantly, and reading it as "nobody stocks it" would send
+     * them hunting for a supply problem they created.
+     */
+    EXCLUDED,
 }
 
 /**
@@ -63,6 +70,7 @@ fun shortfallReasonLabel(shortfall: OrderShortfall): String? {
         ShortfallReason.INCOMPLETE -> if (shortfall.listingsSeen > 0) "out of stock, $didntAnswer" else didntAnswer
         ShortfallReason.OUT_OF_STOCK -> "out of stock"
         ShortfallReason.NOT_STOCKED -> null
+        ShortfallReason.EXCLUDED -> "excluded from orders"
     }
 }
 
@@ -132,12 +140,66 @@ private fun cardEvidence(results: List<SearchResult>): Map<String, CardEvidence>
         )
     }
 
-// True when a pin can't be honoured at all: a listing is pinned for this card but it isn't among
-// the card's in-stock rows this run (sold out since, store errored, or the pin is left over from
-// an earlier search). Without this the card reads as "unavailable" with no hint that a pin, not
-// the market, is what emptied its candidate pool.
-private fun pinUnhonoured(pin: String?, inStock: List<SearchResult>?): Boolean =
-    pin != null && inStock.orEmpty().none { it.url == pin }
+// True when no pin can be honoured at all: listings are pinned for this card but none of them is
+// among the card's in-stock rows this run (sold out since, store errored, or the pins are left over
+// from an earlier search). Without this the card reads as "unavailable" with no hint that a pin, not
+// the market, is what emptied its candidate pool. With several pins, some surviving is an ordinary
+// PARTIAL shortfall -- only losing every one of them is this.
+private fun pinUnhonoured(pins: List<String>, inStock: List<SearchResult>?): Boolean =
+    pins.isNotEmpty() && inStock.orEmpty().none { it.url in pins }
+
+/**
+ * A card's in-stock listings before and after the user's order-plan exclusions, plus the exact-name
+ * narrowing every strategy builds on. The "before" copy is kept so a shortfall can tell an exclusion
+ * the user made apart from a card the market doesn't have -- see [excludedAway].
+ */
+private class OrderablePools(
+    val allInStockByCard: Map<String, List<SearchResult>>,
+    val rawByCard: Map<String, List<SearchResult>>,
+    val exactByCard: Map<String, List<SearchResult>>,
+) {
+    /**
+     * True when this card had in-stock supply and the exclusions are what took it away: either the
+     * pinned listing itself was excluded, or (unpinned) nothing at all survived the filter. False
+     * when the pool was emptied by anything else -- exact-name narrowing, stock, a store erroring --
+     * so the existing reasons keep their meaning.
+     */
+    fun excludedAway(card: String, pins: List<String>): Boolean {
+        val all = allInStockByCard[card].orEmpty()
+        if (all.isEmpty()) return false
+        val kept = rawByCard[card].orEmpty()
+        return if (pins.isNotEmpty()) all.any { it.url in pins } && kept.none { it.url in pins }
+        else kept.isEmpty()
+    }
+}
+
+/**
+ * The single place the user's order-plan exclusions are applied. Both are opt-outs the user can flip
+ * back on instantly, so they're filtered here rather than at search time: the results themselves are
+ * untouched, only what the plan may buy from narrows.
+ *
+ * [excludedStores] is keyed by store name ("don't order from here"), [excludedListings] by listing
+ * URL ("not this version") -- the same URL key [pinnedListings] and the order list's unchecked lines
+ * already use.
+ */
+private fun orderablePools(
+    results: List<SearchResult>,
+    includePartialMatches: Boolean,
+    excludedStores: Set<String>,
+    excludedListings: Set<String>,
+): OrderablePools {
+    val allInStockByCard = results.inStockOnly().groupBy { it.card }
+    val rawByCard =
+        if (excludedStores.isEmpty() && excludedListings.isEmpty()) allInStockByCard
+        else allInStockByCard
+            .mapValues { (_, ls) -> ls.filter { it.store !in excludedStores && it.url !in excludedListings } }
+            .filterValues { it.isNotEmpty() }
+    return OrderablePools(
+        allInStockByCard = allInStockByCard,
+        rawByCard = rawByCard,
+        exactByCard = rawByCard.mapValues { (card, ls) -> preferExactMatches(card, ls, exactOnly = !includePartialMatches) },
+    )
+}
 
 private fun shortfallOf(
     card: String,
@@ -145,6 +207,7 @@ private fun shortfallOf(
     found: Int,
     evidence: CardEvidence?,
     pinUnhonoured: Boolean,
+    excludedAway: Boolean = false,
 ): OrderShortfall {
     val errored = evidence?.erroredStores ?: 0
     val seen = evidence?.listingsSeen ?: 0
@@ -154,6 +217,10 @@ private fun shortfallOf(
         found = found,
         reason = when {
             found > 0 -> ShortfallReason.PARTIAL
+            // Above INCOMPLETE and PINNED_UNAVAILABLE: it's only ever true when there *was* supply
+            // and the user's own filter removed it, which is the whole explanation. Telling them to
+            // re-run the search instead would send them after a problem that isn't there.
+            excludedAway -> ShortfallReason.EXCLUDED
             pinUnhonoured -> ShortfallReason.PINNED_UNAVAILABLE
             errored > 0 -> ShortfallReason.INCOMPLETE
             seen > 0 -> ShortfallReason.OUT_OF_STOCK
@@ -177,44 +244,89 @@ private fun buildStoreOrders(lines: List<OrderLine>): List<StoreOrder> =
         .sortedWith(compareByDescending<StoreOrder> { it.itemCount }.thenBy { it.store })
 
 /**
- * Ordered candidate listings for one card, honoring pin/top-up semantics:
- * - No pin: every in-stock listing (already narrowed to exact-name matches unless
+ * One listing offered at one position in a card's candidate pool, for at most [units] copies.
+ *
+ * A listing can appear at more than one position, which is how the multi-pin rule below is expressed
+ * without teaching [consume] about pins: "one copy from each pinned version, then the rest from the
+ * pinned versions cheapest-first" is just the same listings laid out twice, with a units cap of 1 on
+ * the first pass. That matters because [balancedPlan] flattens this same pool into parallel arrays
+ * and re-derives the cost by scanning it in order -- one ordering, one rule, no way for the search
+ * and the plan it materialises to disagree.
+ *
+ * An unknown (null) `stockQty` is conservatively read as 1: we have no confirmation the store has
+ * more, and wrongly assuming "unlimited" is what makes the plan (and then the real store cart, via
+ * "Open cart") over-order from an under-stocked listing.
+ */
+private class PoolEntry(val listing: SearchResult, val units: Int)
+
+private fun SearchResult.stockUnits() = stockQty ?: 1
+
+/**
+ * Ordered candidate pool for one card, honouring pin/top-up semantics:
+ * - No pins: every in-stock listing (already narrowed to exact-name matches unless
  *   [includePartialMatches]), cheapest first.
- * - Pinned, top-up off: only the pinned listing — a pin means "source here only."
- * - Pinned, top-up on: the pinned listing first (regardless of price, since the user
- *   explicitly chose it), then every other listing cheapest-first to cover any shortfall.
+ * - Pinned, top-up off: only the pinned listings — a pin means "source here only."
+ * - Pinned, top-up on: the pinned listings first (regardless of price, since the user explicitly
+ *   chose them), then every other listing cheapest-first to cover any shortfall.
+ *
+ * With several pins on one card (up to the quantity wanted), **every pinned version gets at least
+ * one copy** before any of them supplies a second — pinning four versions of a card you want four of
+ * means one of each, which is the whole point of pinning them individually. Any quantity left after
+ * that round is filled from the pinned listings cheapest-first. A single pin is unchanged by this:
+ * one pin on a listing with four in stock still covers all four.
  */
 private fun candidatePool(
     card: String,
     rawByCard: Map<String, List<SearchResult>>,
     exactByCard: Map<String, List<SearchResult>>,
-    pin: String?,
+    pins: List<String>,
     topUpPinnedShortfalls: Boolean,
-): List<SearchResult> = when {
-    pin == null -> exactByCard[card].orEmpty().sortedWith(byPrice)
-    else -> {
-        val pinnedListing = rawByCard[card].orEmpty().firstOrNull { it.url == pin }
-        if (!topUpPinnedShortfalls) listOfNotNull(pinnedListing)
-        else listOfNotNull(pinnedListing) + exactByCard[card].orEmpty().filter { it.url != pin }.sortedWith(byPrice)
+    needed: Int,
+): List<PoolEntry> {
+    if (pins.isEmpty()) {
+        return exactByCard[card].orEmpty().sortedWith(byPrice).map { PoolEntry(it, it.stockUnits()) }
     }
+    // In the order the user pinned them, so "one copy each" is dealt out predictably.
+    val pinned = pins.mapNotNull { pin -> rawByCard[card].orEmpty().firstOrNull { it.url == pin } }
+    val firstCopies = pinned.map { PoolEntry(it, 1) }
+    // Everything the first round didn't already spoken for. Capping the second round at exactly this
+    // is what makes the rule hold no matter which stores end up in the plan: without it, one pinned
+    // listing with deep stock could satisfy the whole quantity on its own, and a store-restricted
+    // consumer (fewestStoresPlan's per-store slice, balancedPlan's subset search) would take that
+    // option and quietly drop the other versions the user pinned.
+    var spare = (needed - pinned.size).coerceAtLeast(0)
+    val rest = mutableListOf<PoolEntry>()
+    for (listing in pinned.sortedWith(byPrice)) {
+        if (spare <= 0) break
+        val extra = minOf(listing.stockUnits() - 1, spare)
+        if (extra <= 0) continue
+        rest += PoolEntry(listing, extra)
+        spare -= extra
+    }
+    val topUp =
+        if (!topUpPinnedShortfalls) emptyList()
+        else exactByCard[card].orEmpty().filter { it.url !in pins }.sortedWith(byPrice)
+            .map { PoolEntry(it, it.stockUnits()) }
+    return firstCopies + rest + topUp
 }
 
-// Consumes [pool] cheapest-first (pool is already ordered) until [needed] units are taken or the
-// pool is exhausted. A listing with a known stockQty caps how much can be taken from it; an
-// unknown (null) stockQty is conservatively assumed to be 1 — we have no confirmation the store
-// actually has more, and wrongly assuming "unlimited" here is what causes the plan (and then the
-// real store cart, via the "Open cart" button) to over-order from an under-stocked listing.
-private fun consume(card: String, needed: Int, pool: List<SearchResult>): Pair<List<OrderLine>, Int> {
-    val lines = mutableListOf<OrderLine>()
+// Consumes [pool] in order until [needed] units are taken or the pool is exhausted. Entries for the
+// same listing are merged into one OrderLine (a listing appears at several positions under the
+// multi-pin rule — see PoolEntry), and a listing can never be taken from beyond its own stock, no
+// matter how many positions it occupies.
+private fun consume(card: String, needed: Int, pool: List<PoolEntry>): Pair<List<OrderLine>, Int> {
+    val lines = LinkedHashMap<String, OrderLine>()
     var remaining = needed
-    for (listing in pool) {
+    for (entry in pool) {
         if (remaining <= 0) break
-        val take = minOf(remaining, listing.stockQty ?: 1)
+        val already = lines[entry.listing.url]?.qty ?: 0
+        val take = minOf(remaining, entry.units, entry.listing.stockUnits() - already)
         if (take <= 0) continue
-        lines += OrderLine(card, listing, take)
+        val existing = lines[entry.listing.url]
+        lines[entry.listing.url] = existing?.copy(qty = existing.qty + take) ?: OrderLine(card, entry.listing, take)
         remaining -= take
     }
-    return lines to remaining
+    return lines.values.toList() to remaining
 }
 
 /**
@@ -231,31 +343,41 @@ private fun consume(card: String, needed: Int, pool: List<SearchResult>): Pair<L
  * left by the pinned listing is topped up from other listings.
  *
  * [quantities] gives the number of units wanted per card; cards absent from the map default to 1.
+ *
+ * [excludedStores] (store names) and [excludedListings] (listing URLs) are the user's order-plan
+ * opt-outs: listings from them are dropped before anything is chosen, so a card re-sources itself
+ * from whatever is left. A card emptied this way is reported as [ShortfallReason.EXCLUDED].
  */
 fun cheapestPlan(
     cards: List<String>,
     results: List<SearchResult>,
-    pinnedListings: Map<String, String> = emptyMap(),
+    pinnedListings: Map<String, List<String>> = emptyMap(),
     includePartialMatches: Boolean = false,
     quantities: Map<String, Int> = emptyMap(),
     topUpPinnedShortfalls: Boolean = false,
     deliveryPerStore: Double = DEFAULT_DELIVERY_ZAR,
+    excludedStores: Set<String> = emptySet(),
+    excludedListings: Set<String> = emptySet(),
 ): OrderPlan {
     val uniqueCards = cards.distinct()
-    val rawByCard = results.inStockOnly().groupBy { it.card }
-    val exactByCard = rawByCard.mapValues { (card, ls) -> preferExactMatches(card, ls, exactOnly = !includePartialMatches) }
+    val pools = orderablePools(results, includePartialMatches, excludedStores, excludedListings)
+    val rawByCard = pools.rawByCard
+    val exactByCard = pools.exactByCard
+    // Counted from the unfiltered results on purpose -- excluding a store must not make the stores
+    // that errored for a card stop counting.
     val evidence = cardEvidence(results)
 
     val chosen = mutableListOf<OrderLine>()
     val shortfalls = mutableListOf<OrderShortfall>()
     for (card in uniqueCards) {
         val needed = quantities[card] ?: 1
-        val pin = pinnedListings[card]
-        val pool = candidatePool(card, rawByCard, exactByCard, pin, topUpPinnedShortfalls)
+        val pins = pinnedListings[card].orEmpty()
+        val pool = candidatePool(card, rawByCard, exactByCard, pins, topUpPinnedShortfalls, needed)
         val (lines, remaining) = consume(card, needed, pool)
         chosen += lines
         if (remaining > 0) shortfalls += shortfallOf(
-            card, needed, needed - remaining, evidence[card], pinUnhonoured(pin, rawByCard[card]),
+            card, needed, needed - remaining, evidence[card], pinUnhonoured(pins, rawByCard[card]),
+            pools.excludedAway(card, pins),
         )
     }
     return OrderPlan(buildStoreOrders(chosen), shortfalls, deliveryPerStore)
@@ -275,34 +397,40 @@ fun cheapestPlan(
  * shortfall left by the pinned listing.
  *
  * [quantities] gives the number of units wanted per card; cards absent from the map default to 1.
+ * [excludedStores] / [excludedListings] narrow the pool first, exactly as in [cheapestPlan] -- an
+ * excluded store simply isn't a candidate for the cover.
  */
 fun fewestStoresPlan(
     cards: List<String>,
     results: List<SearchResult>,
-    pinnedListings: Map<String, String> = emptyMap(),
+    pinnedListings: Map<String, List<String>> = emptyMap(),
     includePartialMatches: Boolean = false,
     quantities: Map<String, Int> = emptyMap(),
     topUpPinnedShortfalls: Boolean = false,
     deliveryPerStore: Double = DEFAULT_DELIVERY_ZAR,
+    excludedStores: Set<String> = emptySet(),
+    excludedListings: Set<String> = emptySet(),
 ): OrderPlan {
     val uniqueCards = cards.distinct()
-    val rawByCard = results.inStockOnly().groupBy { it.card }
-    val exactByCard = rawByCard.mapValues { (card, ls) -> preferExactMatches(card, ls, exactOnly = !includePartialMatches) }
+    val orderable = orderablePools(results, includePartialMatches, excludedStores, excludedListings)
+    val rawByCard = orderable.rawByCard
+    val exactByCard = orderable.exactByCard
     val evidence = cardEvidence(results)
 
-    val pools: Map<String, List<SearchResult>> = uniqueCards.associateWith { card ->
-        candidatePool(card, rawByCard, exactByCard, pinnedListings[card], topUpPinnedShortfalls)
+    val pools: Map<String, List<PoolEntry>> = uniqueCards.associateWith { card ->
+        candidatePool(card, rawByCard, exactByCard, pinnedListings[card].orEmpty(), topUpPinnedShortfalls, quantities[card] ?: 1)
     }
     val uncoveredFromStart = uniqueCards.filter { pools[it].isNullOrEmpty() }
     val coverable = uniqueCards.filter { !pools[it].isNullOrEmpty() }
 
-    // store → (card → total units that store's pool listings can supply for that card)
+    // store → (card → total units that store's pool listings can supply for that card). Summing the
+    // entries' units (not each listing's stock) is what keeps this right when the multi-pin rule
+    // splits one listing across two pool positions: 1 + (stock - 1) is still stock.
     val storeCoverage: Map<String, Map<String, Int>> = buildMap<String, MutableMap<String, Int>> {
         for (card in coverable) {
-            for (listing in pools.getValue(card)) {
-                val units = listing.stockQty ?: 1
-                val perCard = getOrPut(listing.store) { mutableMapOf() }
-                perCard[card] = (perCard[card] ?: 0) + units
+            for (entry in pools.getValue(card)) {
+                val perCard = getOrPut(entry.listing.store) { mutableMapOf() }
+                perCard[card] = (perCard[card] ?: 0) + entry.units
             }
         }
     }
@@ -323,7 +451,7 @@ fun fewestStoresPlan(
                     coverable.sumOf { card ->
                         val need = remaining[card] ?: 0
                         if (need <= 0) 0.0
-                        else consume(card, need, pools.getValue(card).filter { it.store == entry.key }.sortedWith(byPrice))
+                        else consume(card, need, pools.getValue(card).filter { it.listing.store == entry.key })
                             .first.sumOf { (it.listing.priceZar ?: 10_000.0) * it.qty }
                     }
                 }
@@ -335,7 +463,7 @@ fun fewestStoresPlan(
         for (card in coverable) {
             val need = remaining[card] ?: 0
             if (need <= 0) continue
-            val (lines, stillRemaining) = consume(card, need, pools.getValue(card).filter { it.store == best.key }.sortedWith(byPrice))
+            val (lines, stillRemaining) = consume(card, need, pools.getValue(card).filter { it.listing.store == best.key })
             chosen += lines
             remaining[card] = stillRemaining
         }
@@ -345,11 +473,13 @@ fun fewestStoresPlan(
         val needed = quantities[card] ?: 1
         val found = needed - (remaining[card] ?: needed)
         if (found < needed) shortfallOf(
-            card, needed, found, evidence[card], pinUnhonoured(pinnedListings[card], rawByCard[card]),
+            card, needed, found, evidence[card], pinUnhonoured(pinnedListings[card].orEmpty(), rawByCard[card]),
+            orderable.excludedAway(card, pinnedListings[card].orEmpty()),
         ) else null
     } + uncoveredFromStart.map { card ->
         shortfallOf(
-            card, quantities[card] ?: 1, 0, evidence[card], pinUnhonoured(pinnedListings[card], rawByCard[card]),
+            card, quantities[card] ?: 1, 0, evidence[card], pinUnhonoured(pinnedListings[card].orEmpty(), rawByCard[card]),
+            orderable.excludedAway(card, pinnedListings[card].orEmpty()),
         )
     }
 
@@ -433,9 +563,9 @@ private fun linesForStores(
     open: Set<String>,
     cards: List<String>,
     needed: Map<String, Int>,
-    pools: Map<String, List<SearchResult>>,
+    pools: Map<String, List<PoolEntry>>,
 ): List<OrderLine> = cards.flatMap { card ->
-    consume(card, needed.getValue(card), pools.getValue(card).filter { it.store in open }).first
+    consume(card, needed.getValue(card), pools.getValue(card).filter { it.listing.store in open }).first
 }
 
 // Stores that no combination of the others can replace: drop one and some card can no longer be
@@ -484,31 +614,38 @@ private fun essentialStores(storeCount: Int, cards: Array<CardEntries>): Long {
  *    Store sets are `Long` bitmasks and the card scan is allocation-free, because this loop runs
  *    tens of thousands of times per recompute.
  *
+ * [excludedStores] / [excludedListings] narrow the pool first, exactly as in [cheapestPlan]. Nothing
+ * else here needs to know about them: the bitmask universe is derived from the surviving pools, so an
+ * excluded store is never a bit in the first place.
+ *
  * Measured (BalancedPlanPerfTest): single-digit milliseconds for 83 cards x 20 stores with
  * quantities, the largest search the app supports -- it recomputes on every streamed result row.
  */
 fun balancedPlan(
     cards: List<String>,
     results: List<SearchResult>,
-    pinnedListings: Map<String, String> = emptyMap(),
+    pinnedListings: Map<String, List<String>> = emptyMap(),
     includePartialMatches: Boolean = false,
     quantities: Map<String, Int> = emptyMap(),
     topUpPinnedShortfalls: Boolean = false,
     deliveryPerStore: Double = DEFAULT_DELIVERY_ZAR,
+    excludedStores: Set<String> = emptySet(),
+    excludedListings: Set<String> = emptySet(),
 ): OrderPlan {
     // Free parcels means there's nothing to trade off -- cheapest-per-card IS the balanced answer,
     // and the search below would have no bound to prune on.
     if (deliveryPerStore <= 0.0) {
-        return cheapestPlan(cards, results, pinnedListings, includePartialMatches, quantities, topUpPinnedShortfalls, deliveryPerStore)
+        return cheapestPlan(cards, results, pinnedListings, includePartialMatches, quantities, topUpPinnedShortfalls, deliveryPerStore, excludedStores, excludedListings)
     }
 
     val uniqueCards = cards.distinct()
-    val rawByCard = results.inStockOnly().groupBy { it.card }
-    val exactByCard = rawByCard.mapValues { (card, ls) -> preferExactMatches(card, ls, exactOnly = !includePartialMatches) }
+    val orderable = orderablePools(results, includePartialMatches, excludedStores, excludedListings)
+    val rawByCard = orderable.rawByCard
+    val exactByCard = orderable.exactByCard
     val evidence = cardEvidence(results)
 
     val pools = uniqueCards.associateWith { card ->
-        candidatePool(card, rawByCard, exactByCard, pinnedListings[card], topUpPinnedShortfalls)
+        candidatePool(card, rawByCard, exactByCard, pinnedListings[card].orEmpty(), topUpPinnedShortfalls, quantities[card] ?: 1)
     }
     val needed = uniqueCards.associateWith { quantities[it] ?: 1 }
     // What the full store set can supply per card -- the coverage every candidate subset has to match.
@@ -521,18 +658,19 @@ fun balancedPlan(
         val want = needed.getValue(card)
         val found = coverable.getValue(card)
         if (found < want) shortfallOf(
-            card, want, found, evidence[card], pinUnhonoured(pinnedListings[card], rawByCard[card]),
+            card, want, found, evidence[card], pinUnhonoured(pinnedListings[card].orEmpty(), rawByCard[card]),
+            orderable.excludedAway(card, pinnedListings[card].orEmpty()),
         ) else null
     }
 
-    val storeNames = pools.values.flatten().map { it.store }.distinct()
+    val storeNames = pools.values.flatten().map { it.listing.store }.distinct()
     if (storeNames.isEmpty()) return OrderPlan(emptyList(), shortfalls, deliveryPerStore)
     // Store sets are Long bitmasks below, and `1L shl 64` silently wraps to bit 0 rather than
     // overflowing -- so past the cap, don't build masks at all. Unreachable with the shipped roster
     // (20 stores); the cheapest plan is the honest fallback, still labelled with the delivery
     // estimate so the UI reports the same all-in figure it would have optimised for.
     if (storeNames.size > BALANCED_MAX_STORES) {
-        return cheapestPlan(cards, results, pinnedListings, includePartialMatches, quantities, topUpPinnedShortfalls, deliveryPerStore)
+        return cheapestPlan(cards, results, pinnedListings, includePartialMatches, quantities, topUpPinnedShortfalls, deliveryPerStore, excludedStores, excludedListings)
     }
     val storeBit = storeNames.withIndex().associate { (i, name) -> name to (1L shl i) }
     val allMask = storeNames.indices.fold(0L) { m, i -> m or (1L shl i) }
@@ -543,9 +681,9 @@ fun balancedPlan(
         CardEntries(
             needed = needed.getValue(card),
             coverable = coverable.getValue(card),
-            storeBits = LongArray(pool.size) { storeBit.getValue(pool[it].store) },
-            prices = DoubleArray(pool.size) { pool[it].priceZar ?: 0.0 },
-            units = IntArray(pool.size) { pool[it].stockQty ?: 1 },
+            storeBits = LongArray(pool.size) { storeBit.getValue(pool[it].listing.store) },
+            prices = DoubleArray(pool.size) { pool[it].listing.priceZar ?: 0.0 },
+            units = IntArray(pool.size) { pool[it].units },
         )
     }.toTypedArray()
     if (searchCards.isEmpty()) return OrderPlan(emptyList(), shortfalls, deliveryPerStore)
@@ -553,9 +691,13 @@ fun balancedPlan(
     // Opening everything always achieves full coverage, so this is non-null by construction.
     val cardFloor = cardSpend(searchCards, allMask) ?: return OrderPlan(emptyList(), shortfalls, deliveryPerStore)
 
+    // Every pinned version's store is forced open -- with several pins on one card they may be
+    // several different stores, and each of those parcels is a fixed cost the rest optimises around.
     val pinnedMask = uniqueCards.fold(0L) { mask, card ->
-        val store = pinnedListings[card]?.let { pin -> rawByCard[card]?.firstOrNull { it.url == pin }?.store }
-        if (store == null) mask else mask or storeBit.getValue(store)
+        pinnedListings[card].orEmpty().fold(mask) { m, pin ->
+            val store = rawByCard[card]?.firstOrNull { it.url == pin }?.store
+            if (store == null) m else m or storeBit.getValue(store)
+        }
     }
     val forcedMask = pinnedMask or essentialStores(storeNames.size, searchCards)
 

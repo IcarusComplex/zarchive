@@ -166,13 +166,120 @@ class SearchViewModel(
         }
     }
 
+    // Stores the user doesn't want to order from, as opposed to [enabledStores] right above, which
+    // decides which stores get *searched*. Deliberately a separate axis: the results stay visible,
+    // only the buying plan narrows -- so excluding a store and putting it back is instant, and the
+    // effect on the totals can be compared without paying for another search.
+    private var excludedOrderStoresState: Set<String> by mutableStateOf(
+        SettingsStore.getSetting("orders.excludedStores", "").split("\n").filter { it.isNotBlank() }.toSet()
+    )
+    var excludedOrderStores: Set<String>
+        get() = excludedOrderStoresState
+        set(value) {
+            excludedOrderStoresState = value
+            SettingsStore.setSetting("orders.excludedStores", value.joinToString("\n"))
+        }
+
+    fun setOrderStoreExcluded(store: String, excluded: Boolean) {
+        excludedOrderStores = if (excluded) excludedOrderStores + store else excludedOrderStores - store
+    }
+
+    // Individual listings the user never wants in a plan -- the inverse of a pin: a pin says "only
+    // this version", this says "anything but this version", which is what a multi-card search needs
+    // when one or two printings are wrong but the rest of the pool is fine.
+    //
+    // Keyed by listing URL, the same key [pinnedListings] and [uncheckedOrderLines] use, so pin and
+    // exclude can be kept mutually exclusive on a row without a key mismatch. (Two variants sharing
+    // one URL -- order lines dedupe on `variantId ?: url` -- would be excluded together; the pin has
+    // the same limitation.) The value is a "Card - Store" label, persisted alongside the URL purely
+    // so the "Not in orders" tray still reads sensibly after a restart, when the excluded listing
+    // isn't in the current result set to look up.
+    val excludedListings = mutableStateMapOf<String, String>()
+
+    private fun persistExcludedListings() {
+        SettingsStore.setSetting(
+            "orders.excludedListings",
+            excludedListings.entries.joinToString("\n") { "${it.key}\t${it.value}" },
+        )
+    }
+
+    private fun loadExcludedListings() {
+        SettingsStore.getSetting("orders.excludedListings", "")
+            .split("\n")
+            .filter { it.isNotBlank() }
+            .forEach { line ->
+                val url = line.substringBefore('\t')
+                if (url.isNotBlank()) excludedListings[url] = line.substringAfter('\t', url)
+            }
+    }
+
+    /**
+     * Excludes (or re-allows) one listing for order plans. Excluding also clears any pin on that
+     * same listing -- "only this version" and "never this version" can't both be true, and silently
+     * keeping a pin the plan is forbidden to use would report the card as unavailable for no visible
+     * reason.
+     */
+    fun setListingExcluded(listing: SearchResult, excluded: Boolean) {
+        if (excluded) {
+            excludedListings[listing.url] = "${listing.card} — ${listing.store}"
+            val left = pinnedListings[listing.card].orEmpty() - listing.url
+            if (left.isEmpty()) pinnedListings.remove(listing.card) else pinnedListings[listing.card] = left
+        } else {
+            excludedListings.remove(listing.url)
+        }
+        persistExcludedListings()
+    }
+
+    fun allowListingUrl(url: String) {
+        excludedListings.remove(url)
+        persistExcludedListings()
+    }
+
+    /** Clears every order-plan exclusion at once -- the reset for the "Not in orders" tray. */
+    fun clearOrderExclusions() {
+        excludedOrderStores = emptySet()
+        excludedListings.clear()
+        persistExcludedListings()
+    }
+
     private var earlyAccessState by mutableStateOf(SettingsStore.getSettingBoolean("earlyAccess", false))
     var earlyAccess: Boolean
         get() = earlyAccessState
         set(value) { earlyAccessState = value; SettingsStore.setSettingBoolean("earlyAccess", value) }
 
     // ── Order list UI state (hoisted here so tab switches don't reset it) ───────
-    val pinnedListings = mutableStateMapOf<String, String>()  // card name -> pinned listing URL
+    // Card name -> the listing URLs locked in for that card, in the order they were picked. Up to
+    // one per copy wanted: a card you want four of can have four different versions pinned, one
+    // copy from each (see OrderOptimizer.candidatePool). Use [togglePin] rather than mutating this
+    // directly -- it owns the cap and the pin/exclude exclusivity.
+    val pinnedListings = mutableStateMapOf<String, List<String>>()
+
+    /** How many versions of [card] are pinned right now. */
+    fun pinnedCount(card: String): Int = pinnedListings[card]?.size ?: 0
+
+    /** True when [url] is one of [card]'s pinned versions. */
+    fun isPinned(card: String, url: String): Boolean = url in pinnedListings[card].orEmpty()
+
+    /**
+     * Pins or unpins one version of [card], where [max] is how many copies the user asked for.
+     *
+     * Returns false (and changes nothing) when a *new* pin would exceed [max] -- the UI greys the
+     * control out at that point rather than silently dropping an earlier choice the user may have
+     * made far up the results list. Unpinning always works.
+     */
+    fun togglePin(card: String, url: String, max: Int): Boolean {
+        val current = pinnedListings[card].orEmpty()
+        if (url in current) {
+            val left = current - url
+            if (left.isEmpty()) pinnedListings.remove(card) else pinnedListings[card] = left
+            return true
+        }
+        if (current.size >= max.coerceAtLeast(1)) return false
+        pinnedListings[card] = current + url
+        // "Only these versions" and "never this version" can't both hold.
+        allowListingUrl(url)
+        return true
+    }
     val uncheckedOrderLines = mutableStateMapOf<String, Unit>()
     val excludedCards = mutableStateMapOf<String, Unit>()     // card name -> excluded from order plans
     val refreshingCards = mutableStateMapOf<String, Unit>()   // cards currently being individually re-searched
@@ -430,6 +537,7 @@ class SearchViewModel(
 
     init {
         checkWhatsNew()
+        loadExcludedListings()
         if (monitorEnabledState && monitor.runsMonitorLoopInProcess) startMonitorLoop()
 
         // Android can kill this whole process while the app is merely backgrounded (Samsung's
@@ -1351,6 +1459,11 @@ class SearchViewModel(
      * common case) keeps its "Use this version" choices and its excluded cards, while searching a
      * different list starts clean. Unchecked lines are keyed by *listing URL*, all of which belong
      * to the results just cleared, so they go entirely.
+     *
+     * [excludedOrderStores] and [excludedListings] are deliberately *not* touched here (nor by
+     * [clearAll]): they're persisted global preferences like [enabledStores], not choices about one
+     * result set -- "I don't order from this store" and "never this printing" are meant to outlive
+     * the search that prompted them. The "Not in orders" tray is where they're reviewed and undone.
      */
     internal fun dropOrderStateOutsideCardSet(cards: List<String>) {
         val keep = cards.toSet()

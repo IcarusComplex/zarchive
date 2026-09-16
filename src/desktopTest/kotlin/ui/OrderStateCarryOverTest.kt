@@ -41,8 +41,8 @@ class OrderStateCarryOverTest {
     @Test
     fun `a new search keeps order state for cards still in the list and drops the rest`() {
         val vm = viewModel()
-        vm.pinnedListings["Bolt"] = "https://example.com/bolt-pin"
-        vm.pinnedListings["Spear"] = "https://example.com/spear-pin"
+        vm.pinnedListings["Bolt"] = listOf("https://example.com/bolt-pin")
+        vm.pinnedListings["Spear"] = listOf("https://example.com/spear-pin")
         vm.excludedCards["Bolt"] = Unit
         vm.excludedCards["Spear"] = Unit
         vm.uncheckedOrderLines["https://example.com/bolt-pin"] = Unit
@@ -50,7 +50,7 @@ class OrderStateCarryOverTest {
         // Searching a list that no longer contains "Spear".
         vm.dropOrderStateOutsideCardSet(listOf("Bolt", "Counterspell"))
 
-        assertEquals(mapOf("Bolt" to "https://example.com/bolt-pin"), vm.pinnedListings.toMap())
+        assertEquals(mapOf("Bolt" to listOf("https://example.com/bolt-pin")), vm.pinnedListings.toMap())
         assertEquals(setOf("Bolt"), vm.excludedCards.keys.toSet())
         // Keyed by listing URL -- every one of them belongs to the results the search just cleared.
         assertTrue(vm.uncheckedOrderLines.isEmpty())
@@ -59,12 +59,72 @@ class OrderStateCarryOverTest {
     @Test
     fun `re-searching the same list keeps every pin`() {
         val vm = viewModel()
-        vm.pinnedListings["Bolt"] = "https://example.com/bolt-pin"
+        vm.pinnedListings["Bolt"] = listOf("https://example.com/bolt-pin")
         vm.excludedCards["Bolt"] = Unit
 
         vm.dropOrderStateOutsideCardSet(listOf("Bolt"))
 
-        assertEquals(mapOf("Bolt" to "https://example.com/bolt-pin"), vm.pinnedListings.toMap())
+        assertEquals(mapOf("Bolt" to listOf("https://example.com/bolt-pin")), vm.pinnedListings.toMap())
         assertEquals(setOf("Bolt"), vm.excludedCards.keys.toSet())
+    }
+
+    // Store/listing exclusions are the opposite case: they're persisted global preferences ("I don't
+    // order from there", "never that printing"), not choices about one result set, so a new search
+    // -- or a different card list entirely -- must leave them exactly as they were.
+    @Test
+    fun `order exclusions survive a new search and a clearAll`() {
+        val vm = viewModel()
+        val listing = data.SearchResult(
+            store = "Dracoti", card = "Bolt", title = "Bolt (Retro)", priceZar = 10.0,
+            available = true, url = "https://example.com/dracoti/bolt-retro", note = "", stockQty = null,
+        )
+        vm.setOrderStoreExcluded("Dracoti", true)
+        vm.setListingExcluded(listing, true)
+
+        vm.dropOrderStateOutsideCardSet(listOf("Counterspell"))
+        vm.clearAll()
+
+        assertEquals(setOf("Dracoti"), vm.excludedOrderStores)
+        assertEquals(setOf(listing.url), vm.excludedListings.keys.toSet())
+    }
+
+    @Test
+    fun `exclusions round-trip through the settings store`() {
+        val vm = viewModel()
+        val listing = data.SearchResult(
+            store = "Dracoti", card = "Bolt", title = "Bolt (Retro)", priceZar = 10.0,
+            available = true, url = "https://example.com/dracoti/bolt-retro", note = "", stockQty = null,
+        )
+        vm.setOrderStoreExcluded("Dracoti", true)
+        vm.setListingExcluded(listing, true)
+
+        // A fresh ViewModel on the same database is what a relaunch looks like.
+        val reloaded = SearchViewModel(
+            searchListRepo = DesktopSearchListRepo(),
+            searchResultRepo = DesktopSearchResultRepo(),
+            collectionRepo = DesktopCollectionRepo(),
+            platformActions = ui.PlatformActions(),
+        )
+        assertEquals(setOf("Dracoti"), reloaded.excludedOrderStores)
+        // The label is persisted alongside the URL so the "Not in orders" tray still reads sensibly
+        // when the excluded listing isn't in the current results to look up.
+        assertEquals("Bolt — Dracoti", reloaded.excludedListings[listing.url])
+    }
+
+    @Test
+    fun `excluding a listing clears a pin on that same listing`() {
+        val vm = viewModel()
+        val listing = data.SearchResult(
+            store = "Dracoti", card = "Bolt", title = "Bolt (Retro)", priceZar = 10.0,
+            available = true, url = "https://example.com/dracoti/bolt-retro", note = "", stockQty = null,
+        )
+        vm.pinnedListings["Bolt"] = listOf(listing.url)
+
+        vm.setListingExcluded(listing, true)
+
+        // "Only this version" and "never this version" can't both hold -- keeping the pin would
+        // report the card as unavailable with nothing on screen explaining why.
+        assertTrue(vm.pinnedListings.isEmpty())
+        assertEquals(setOf(listing.url), vm.excludedListings.keys.toSet())
     }
 }

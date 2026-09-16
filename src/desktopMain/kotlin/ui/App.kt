@@ -75,6 +75,7 @@ import data.NOTE_NOT_STOCKED
 import data.SearchResult
 import data.OrderPlan
 import data.StoreOrder
+import data.DEFAULT_DELIVERY_ZAR
 import data.balancedPlan
 import data.cheapestPlan
 import data.fewestStoresPlan
@@ -3126,10 +3127,13 @@ private fun SearchResultsTab(
                         isSearching = vm.isSearching,
                         isRefreshing = card in vm.refreshingCards,
                         hoverOnThumbnailOnly = vm.hoverOnThumbnailOnly,
-                        pinnedUrl = vm.pinnedListings[card],
-                        onTogglePin = { url ->
-                            if (vm.pinnedListings[card] == url) vm.pinnedListings.remove(card)
-                            else vm.pinnedListings[card] = url
+                        pinnedUrls = vm.pinnedListings[card].orEmpty().toSet(),
+                        // A card you want four copies of can lock in four versions, one copy each.
+                        pinCapReached = vm.pinnedCount(card) >= (vm.cardQuantities[card] ?: 1),
+                        onTogglePin = { url -> vm.togglePin(card, url, vm.cardQuantities[card] ?: 1) },
+                        excludedUrls = vm.excludedListings.keys,
+                        onToggleExcludeListing = { listing ->
+                            vm.setListingExcluded(listing, listing.url !in vm.excludedListings)
                         },
                         includePartialMatches = vm.includePartialMatches,
                         excludedFromOrder = vm.excludedCards.containsKey(card),
@@ -3542,8 +3546,11 @@ private fun CardSection(
     isSearching: Boolean = false,
     isRefreshing: Boolean = false,
     hoverOnThumbnailOnly: Boolean = false,
-    pinnedUrl: String? = null,
+    pinnedUrls: Set<String> = emptySet(),
+    pinCapReached: Boolean = false,
     onTogglePin: ((String) -> Unit)? = null,
+    excludedUrls: Set<String> = emptySet(),
+    onToggleExcludeListing: ((SearchResult) -> Unit)? = null,
     includePartialMatches: Boolean = false,
     excludedFromOrder: Boolean = false,
     onToggleExcludeFromOrder: () -> Unit = {},
@@ -3632,6 +3639,28 @@ private fun CardSection(
                     modifier = Modifier.size(13.dp).alignBy { it.measuredHeight / 2 },
                 )
             }
+            // Only once something is pinned: silent until it's relevant, then it's the running
+            // answer to "how many more versions may I choose?" -- which is what the greyed-out pin
+            // icons further down are otherwise left to imply.
+            if (pinnedUrls.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Primary.copy(alpha = 0.10f))
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Default.CheckBox, null, tint = Primary,
+                        modifier = Modifier.size(13.dp).alignBy { it.measuredHeight / 2 })
+                    Text(
+                        "${pinnedUrls.size} of $wantedQty version${if (wantedQty == 1) "" else "s"} chosen",
+                        fontSize = 11.sp, lineHeight = 11.sp, color = Primary,
+                        modifier = Modifier.alignBy { it.measuredHeight / 2 },
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -3674,7 +3703,7 @@ private fun CardSection(
                 if (allListings.isEmpty()) {
                     ListingTable(emptyList(), images, dimmed = false,
                         emptyMessage = if (isSearching) "Searching…" else "No listings found at any store", card = card,
-                        hoverOnThumbnailOnly = hoverOnThumbnailOnly, pinnedUrl = pinnedUrl, onTogglePin = onTogglePin)
+                        hoverOnThumbnailOnly = hoverOnThumbnailOnly, pinnedUrls = pinnedUrls, pinCapReached = pinCapReached, onTogglePin = onTogglePin)
                 } else if (listings.isEmpty()) {
                     Box(
                         Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -3688,7 +3717,8 @@ private fun CardSection(
                 } else {
                     if (inStock.isNotEmpty()) {
                         ListingTable(inStock, images, dimmed = false, emptyMessage = null, card = card,
-                            hoverOnThumbnailOnly = hoverOnThumbnailOnly, pinnedUrl = pinnedUrl, onTogglePin = onTogglePin)
+                            hoverOnThumbnailOnly = hoverOnThumbnailOnly, pinnedUrls = pinnedUrls, pinCapReached = pinCapReached, onTogglePin = onTogglePin,
+                            excludedUrls = excludedUrls, onToggleExclude = onToggleExcludeListing)
                     }
                     if (outOfStock.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
@@ -3719,7 +3749,8 @@ private fun CardSection(
                             exit = shrinkVertically() + fadeOut(),
                         ) {
                             ListingTable(outOfStock, images, dimmed = true, emptyMessage = null, card = card,
-                                hoverOnThumbnailOnly = hoverOnThumbnailOnly, pinnedUrl = pinnedUrl, onTogglePin = onTogglePin)
+                                hoverOnThumbnailOnly = hoverOnThumbnailOnly, pinnedUrls = pinnedUrls, pinCapReached = pinCapReached, onTogglePin = onTogglePin,
+                                excludedUrls = excludedUrls, onToggleExclude = onToggleExcludeListing)
                         }
                     }
                 }
@@ -3756,7 +3787,7 @@ private fun CountBadge(text: String, muted: Boolean = false) {
 }
 
 @Composable
-private fun ListingTable(rows: List<SearchResult>, images: Map<String, String>, dimmed: Boolean, emptyMessage: String?, card: String = "", hoverOnThumbnailOnly: Boolean = false, pinnedUrl: String? = null, onTogglePin: ((String) -> Unit)? = null) {
+private fun ListingTable(rows: List<SearchResult>, images: Map<String, String>, dimmed: Boolean, emptyMessage: String?, card: String = "", hoverOnThumbnailOnly: Boolean = false, pinnedUrls: Set<String> = emptySet(), pinCapReached: Boolean = false, onTogglePin: ((String) -> Unit)? = null, excludedUrls: Set<String> = emptySet(), onToggleExclude: ((SearchResult) -> Unit)? = null) {
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = if (dimmed) SurfaceContainerLowest else SurfaceContainerLow,
@@ -3777,8 +3808,11 @@ private fun ListingTable(rows: List<SearchResult>, images: Map<String, String>, 
                     imagePath = (r.title?.let { images[it] }) ?: images[card],
                     dimmed = dimmed,
                     hoverOnThumbnailOnly = hoverOnThumbnailOnly,
-                    isPinned = pinnedUrl == r.url,
+                    isPinned = r.url in pinnedUrls,
+                    pinBlocked = pinCapReached && r.url !in pinnedUrls,
                     onTogglePin = onTogglePin?.let { fn -> { fn(r.url) } },
+                    isExcluded = r.url in excludedUrls,
+                    onToggleExclude = onToggleExclude?.let { fn -> { fn(r) } },
                 )
             }
         }
@@ -3796,7 +3830,7 @@ private fun TableHeaderRow() {
         HeaderCell("Store", Modifier.width(COL_STORE))
         HeaderCell("Status", Modifier.width(COL_STATUS))
         HeaderCell("Price", Modifier.width(COL_PRICE), alignEnd = true)
-        HeaderCell("Use this Version", Modifier.width(COL_PIN), center = true)
+        HeaderCell("Use / Exclude", Modifier.width(COL_PIN), center = true)
         HeaderCell("External Link", Modifier.width(COL_LINK), center = true)
     }
 }
@@ -3855,7 +3889,7 @@ private fun IconTooltip(
 }
 
 @Composable
-private fun ListingRow(result: SearchResult, imagePath: String?, dimmed: Boolean, hoverOnThumbnailOnly: Boolean = false, isPinned: Boolean = false, onTogglePin: (() -> Unit)? = null) {
+private fun ListingRow(result: SearchResult, imagePath: String?, dimmed: Boolean, hoverOnThumbnailOnly: Boolean = false, isPinned: Boolean = false, pinBlocked: Boolean = false, onTogglePin: (() -> Unit)? = null, isExcluded: Boolean = false, onToggleExclude: (() -> Unit)? = null) {
     val density = LocalDensity.current
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -3871,6 +3905,7 @@ private fun ListingRow(result: SearchResult, imagePath: String?, dimmed: Boolean
             modifier = Modifier
                 .fillMaxWidth()
                 .background(when {
+                    isExcluded && !dimmed -> ErrorColor.copy(alpha = 0.06f)
                     isPinned && !dimmed -> Primary.copy(alpha = 0.07f)
                     hovered && !dimmed  -> SurfaceContainerHigh
                     else                -> Color.Transparent
@@ -3914,19 +3949,44 @@ private fun ListingRow(result: SearchResult, imagePath: String?, dimmed: Boolean
                     },
                 )
             }
-            // Use this Version
-            Box(Modifier.width(COL_PIN), contentAlignment = Alignment.Center) {
+            // Use / Exclude — the two opposite instructions for this listing. Both fit the existing
+            // pin column rather than adding a seventh, which would widen an already dense table.
+            Row(
+                Modifier.width(COL_PIN),
+                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (onTogglePin != null) {
                     IconTooltip(
                         icon = if (isPinned) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                        tooltip = if (isPinned) "Locked to this version — click to unlock" else "Lock to this version for order lists",
+                        tooltip = when {
+                            isPinned   -> "Using this version — click to stop"
+                            pinBlocked -> "You've already chosen a version for every copy — unpick one first"
+                            else       -> "Use this version in order lists"
+                        },
                         tint = when {
-                            isPinned -> Primary
-                            hovered  -> OnSurfaceVariant.copy(alpha = 0.7f)
-                            else     -> OnSurfaceVariant.copy(alpha = 0.3f)
+                            isPinned   -> Primary
+                            // Greyed rather than hidden: the cap is the explanation, and a control
+                            // that vanishes reads as a bug.
+                            pinBlocked -> OnSurfaceVariant.copy(alpha = 0.15f)
+                            hovered    -> OnSurfaceVariant.copy(alpha = 0.7f)
+                            else       -> OnSurfaceVariant.copy(alpha = 0.3f)
                         },
                         size = 16.dp,
-                        onClick = onTogglePin,
+                        onClick = if (pinBlocked) null else onTogglePin,
+                    )
+                }
+                if (onToggleExclude != null) {
+                    IconTooltip(
+                        icon = Icons.Default.Block,
+                        tooltip = if (isExcluded) "Excluded from order lists — click to allow" else "Never use this version in order lists",
+                        tint = when {
+                            isExcluded -> ErrorColor
+                            hovered    -> OnSurfaceVariant.copy(alpha = 0.7f)
+                            else       -> OnSurfaceVariant.copy(alpha = 0.3f)
+                        },
+                        size = 16.dp,
+                        onClick = onToggleExclude,
                     )
                 }
             }
@@ -4409,15 +4469,17 @@ private fun OrderListsPane(vm: SearchViewModel) {
     // toggle changes (all read as Compose state directly inside the block, same as vm.searchedCards/
     // vm.results below, so derivedStateOf's dependency tracking picks them up).
     fun cardsForPlan() = if (vm.excludeOwnedFromOrders) vm.searchedCards.filterNot { ownedCards.ownsCard(it) } else vm.searchedCards
-    val cheapest by remember { derivedStateOf { cheapestPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls) } }
-    val fewest   by remember { derivedStateOf { fewestStoresPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls) } }
+    // vm.excludedOrderStores / vm.excludedListings are read inside these blocks too, so toggling an
+    // exclusion re-plans immediately -- the same live path a streamed result row takes.
+    val cheapest by remember { derivedStateOf { cheapestPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls, DEFAULT_DELIVERY_ZAR, vm.excludedOrderStores, vm.excludedListings.keys) } }
+    val fewest   by remember { derivedStateOf { fewestStoresPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls, DEFAULT_DELIVERY_ZAR, vm.excludedOrderStores, vm.excludedListings.keys) } }
     // Only computed when it's the selected strategy: it's the one plan whose cost isn't a single
     // pass over the results (see balancedPlan), so it doesn't need to run on every streamed row
     // while the user is looking at one of the other two.
     val balanced by remember {
         derivedStateOf {
             if (vm.orderStrategy != OrderStrategy.BALANCED) null
-            else balancedPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls)
+            else balancedPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls, DEFAULT_DELIVERY_ZAR, vm.excludedOrderStores, vm.excludedListings.keys)
         }
     }
     val plan = when (strategy) {
@@ -4491,6 +4553,11 @@ private fun OrderListsPane(vm: SearchViewModel) {
         Spacer(Modifier.height(6.dp))
         Text(strategy.blurb, fontSize = 11.sp, color = OnSurfaceVariant.copy(alpha = 0.7f))
         Spacer(Modifier.height(10.dp))
+
+        // Deliberately above the empty-state return below: excluding enough stores can empty the
+        // plan entirely, and a control that disappears at exactly the moment you need to undo it is
+        // a trap (the same reasoning that moved "Exclude owned" up into ResultsPane's header).
+        ExcludedFromOrdersTray(vm)
 
         // "Exclude owned" itself now lives in ResultsPane's shared header (above both tabs, so it's
         // never hidden by this pane's empty-state return below) -- see ResultsPane.
@@ -4574,7 +4641,8 @@ private fun OrderListsPane(vm: SearchViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(plan.storeOrders, key = { it.store }) { so ->
-                StoreOrderCard(so, vm.images, unchecked, excludedCards, priceMax, vm.hoverOnThumbnailOnly, ownedCards)
+                StoreOrderCard(so, vm.images, unchecked, excludedCards, priceMax, vm.hoverOnThumbnailOnly, ownedCards,
+                    onExcludeStore = { vm.setOrderStoreExcluded(so.store, true) })
             }
             if (!vm.isSearching && plan.uncoveredCards.isNotEmpty()) {
                 item { UncoveredCard(plan.uncoveredCards, ownedCards) }
@@ -4587,6 +4655,79 @@ private fun OrderListsPane(vm: SearchViewModel) {
             style   = LocalScrollbarStyle.current.copy(unhoverColor = Primary.copy(alpha = 0.25f), hoverColor = Primary.copy(alpha = 0.55f)),
         )
         } // Box
+    }
+}
+
+/**
+ * The stores and individual listings the user has taken out of their order plans, and the only place
+ * they can be put back -- an excluded store has no store card left to un-exclude from. Hidden when
+ * nothing is excluded, so it costs no space in the normal case.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExcludedFromOrdersTray(vm: SearchViewModel) {
+    val stores = vm.excludedOrderStores.sorted()
+    val listings = vm.excludedListings.entries.sortedBy { it.value }
+    if (stores.isEmpty() && listings.isEmpty()) return
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = SurfaceContainerLowest,
+        border = BorderStroke(1.dp, OutlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Block, null, tint = ErrorColor.copy(alpha = 0.8f), modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("Not in orders (${stores.size + listings.size})", fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold, color = OnSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Clear all", fontSize = 11.sp, color = Primary,
+                    textDecoration = TextDecoration.Underline,
+                    modifier = Modifier.clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                    ) { vm.clearOrderExclusions() },
+                )
+            }
+            Spacer(Modifier.height(7.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                stores.forEach { store ->
+                    ExcludedChip(Icons.Default.Storefront, store, "Put $store back into order plans") {
+                        vm.setOrderStoreExcluded(store, false)
+                    }
+                }
+                listings.forEach { (url, label) ->
+                    ExcludedChip(Icons.Default.Block, label, "Allow this version in order plans again") {
+                        vm.allowListingUrl(url)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExcludedChip(icon: ImageVector, label: String, tooltip: String, onRestore: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(SurfaceContainerHighest)
+            .border(1.dp, OutlineVariant, RoundedCornerShape(4.dp))
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = onRestore,
+            )
+            .padding(start = 8.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(icon, null, tint = OnSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.size(13.dp))
+        Text(label, fontSize = 11.sp, color = OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        IconTooltip(Icons.Default.Close, tooltip, tint = OnSurfaceVariant, size = 13.dp, onClick = onRestore)
     }
 }
 
@@ -4606,7 +4747,7 @@ private fun PlanStat(value: String, label: String, valueColor: Color = OnSurface
 }
 
 @Composable
-private fun StoreOrderCard(order: StoreOrder, images: Map<String, String>, unchecked: MutableMap<String, Unit>, excludedCards: MutableMap<String, Unit>, priceMax: Double? = null, hoverOnThumbnailOnly: Boolean = false, ownedCards: Set<String> = emptySet()) {
+private fun StoreOrderCard(order: StoreOrder, images: Map<String, String>, unchecked: MutableMap<String, Unit>, excludedCards: MutableMap<String, Unit>, priceMax: Double? = null, hoverOnThumbnailOnly: Boolean = false, ownedCards: Set<String> = emptySet(), onExcludeStore: (() -> Unit)? = null) {
     val activeLines  = order.lines
         .filter { !unchecked.containsKey(it.listing.url) && !excludedCards.containsKey(it.card) && (priceMax == null || (it.listing.priceZar ?: 0.0) <= priceMax) }
         .groupBy { it.card to (it.listing.variantId ?: it.listing.url) }
@@ -4785,6 +4926,18 @@ private fun StoreOrderCard(order: StoreOrder, images: Map<String, String>, unche
                             )
                         }
                     }
+                    Spacer(Modifier.width(10.dp))
+                }
+                if (onExcludeStore != null) {
+                    // Its own clickable, so the press is consumed here instead of falling through to
+                    // the header row's "open the store" -- same shape as the cart icon above.
+                    IconTooltip(
+                        icon = Icons.Default.RemoveCircleOutline,
+                        tooltip = "Exclude ${order.store} from order plans",
+                        tint = OnSurfaceVariant,
+                        size = 16.dp,
+                        onClick = onExcludeStore,
+                    )
                     Spacer(Modifier.width(10.dp))
                 }
                 Icon(Icons.Default.OpenInNew, "Open store", tint = OnSurfaceVariant, modifier = Modifier.size(16.dp))

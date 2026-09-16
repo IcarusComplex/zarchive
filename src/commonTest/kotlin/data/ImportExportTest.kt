@@ -109,8 +109,8 @@ class ImportExportTest {
             incomingExcluded = setOf("Counterspell"),
             localUnchecked = setOf("line1"),
             incomingUnchecked = setOf("line2"),
-            localPinned = mapOf("Bolt" to "https://store/a"),
-            incomingPinned = mapOf("Counterspell" to "https://store/c"),
+            localPinned = mapOf("Bolt" to listOf("https://store/a")),
+            incomingPinned = mapOf("Counterspell" to listOf("https://store/c")),
         )
         assertEquals(listOf("Bolt", "Shock", "Counterspell"), merged.cards)
         assertEquals(3, merged.results.size)
@@ -118,6 +118,6 @@ class ImportExportTest {
         assertEquals(1.0, merged.results.first { it.url == "https://store/a" }.priceZar)
         assertEquals(setOf("Shock", "Counterspell"), merged.excludedCards)
         assertEquals(setOf("line1", "line2"), merged.uncheckedLines)
-        assertEquals(mapOf("Bolt" to "https://store/a", "Counterspell" to "https://store/c"), merged.pinnedListings)
+        assertEquals(mapOf("Bolt" to listOf("https://store/a"), "Counterspell" to listOf("https://store/c")), merged.pinnedListings)
     }
 }

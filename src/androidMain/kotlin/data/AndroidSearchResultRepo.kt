@@ -41,7 +41,7 @@ class AndroidSearchResultRepo : SearchResultRepo {
         results: List<SearchResult>,
         excludedCards: Set<String>,
         uncheckedLines: Set<String>,
-        pinnedListings: Map<String, String>,
+        pinnedListings: PinnedListings,
         cardQuantities: Map<String, Int>,
     ): Unit = withContext(Dispatchers.IO) {
         queries.insertSnapshot(
@@ -53,7 +53,7 @@ class AndroidSearchResultRepo : SearchResultRepo {
             results_json = json.encodeToString(results),
             excluded_cards_json = json.encodeToString(excludedCards.toList()),
             unchecked_lines_json = json.encodeToString(uncheckedLines.toList()),
-            pinned_listings_json = json.encodeToString(pinnedListings),
+            pinned_listings_json = json.encodePinnedListings(pinnedListings),
             card_quantities_json = json.encodeToString(cardQuantities),
             sync_id = java.util.UUID.randomUUID().toString(),
         )
@@ -68,7 +68,7 @@ class AndroidSearchResultRepo : SearchResultRepo {
         results: List<SearchResult>,
         excludedCards: Set<String>,
         uncheckedLines: Set<String>,
-        pinnedListings: Map<String, String>,
+        pinnedListings: PinnedListings,
         cardQuantities: Map<String, Int>,
     ): Unit = withContext(Dispatchers.IO) {
         queries.updateSnapshot(
@@ -80,7 +80,7 @@ class AndroidSearchResultRepo : SearchResultRepo {
             results_json = json.encodeToString(results),
             excluded_cards_json = json.encodeToString(excludedCards.toList()),
             unchecked_lines_json = json.encodeToString(uncheckedLines.toList()),
-            pinned_listings_json = json.encodeToString(pinnedListings),
+            pinned_listings_json = json.encodePinnedListings(pinnedListings),
             card_quantities_json = json.encodeToString(cardQuantities),
             id = id.toLong(),
         )
@@ -94,7 +94,7 @@ class AndroidSearchResultRepo : SearchResultRepo {
             results = json.decodeFromString(row.results_json),
             excludedCards = json.decodeFromString<List<String>>(row.excluded_cards_json ?: "[]").toSet(),
             uncheckedLines = json.decodeFromString<List<String>>(row.unchecked_lines_json ?: "[]").toSet(),
-            pinnedListings = json.decodeFromString(row.pinned_listings_json ?: "{}"),
+            pinnedListings = json.decodePinnedListings(row.pinned_listings_json),
             cardQuantities = json.decodeFromString(row.card_quantities_json ?: "{}"),
         )
     }
@@ -118,7 +118,7 @@ class AndroidSearchResultRepo : SearchResultRepo {
                 results = json.decodeFromString(row.results_json),
                 excludedCards = json.decodeFromString<List<String>>(row.excluded_cards_json ?: "[]").toSet(),
                 uncheckedLines = json.decodeFromString<List<String>>(row.unchecked_lines_json ?: "[]").toSet(),
-                pinnedListings = json.decodeFromString(row.pinned_listings_json ?: "{}"),
+                pinnedListings = json.decodePinnedListings(row.pinned_listings_json),
                 cardQuantities = json.decodeFromString(row.card_quantities_json ?: "{}"),
                 deleted = row.deleted != 0L,
                 deletedAt = row.deleted_at,
@@ -133,7 +133,7 @@ class AndroidSearchResultRepo : SearchResultRepo {
         val resultsJson = json.encodeToString(record.results)
         val excludedJson = json.encodeToString(record.excludedCards.toList())
         val uncheckedJson = json.encodeToString(record.uncheckedLines.toList())
-        val pinnedJson = json.encodeToString(record.pinnedListings)
+        val pinnedJson = json.encodePinnedListings(record.pinnedListings)
         val quantitiesJson = json.encodeToString(record.cardQuantities)
         if (existing == null) {
             queries.insertSnapshotForSync(

@@ -103,6 +103,7 @@ Results are grouped per card. Each group shows:
 | **Store** | Which shop stocks it |
 | **Status** | In Stock (green) or Out of Stock (dimmed), plus how many copies the store has when it reports a number |
 | **Price** | Listed price in ZAR |
+| **Use / Exclude** | Two opposite instructions for the order plans: the tick picks this exact version, the 🚫 bans it from ever being picked. See [Steering the plan](#steering-the-plan). |
 | **Action** | Opens the listing in your browser |
 
 In Stock and Out of Stock listings are split into separate tables. Click any row to open the product page. Hovering a thumbnail shows a larger card art preview.
@@ -131,13 +132,24 @@ Each line shows how many copies to buy from that store (**×2**) alongside that 
 
 - **(out of stock)** — stores list the card, but every listing is sold out.
 - **(1 store didn't answer)** — that store timed out or rate-limited us, so its stock is genuinely unknown. Re-run the search before treating the card as unavailable.
-- **(pinned listing unavailable)** — you pinned a specific listing for that card ("Use this version" on a results row) and it isn't in stock right now. Tick **Top up pinned shortfalls elsewhere** to let the plan buy the rest from other stores.
+- **(pinned listing unavailable)** — you picked specific versions for that card ("Use this version" on a results row) and none of them is in stock right now. Tick **Top up pinned shortfalls elsewhere** to let the plan buy the rest from other stores.
 - **(2 of 4 found)** — the plan already includes a partial buy; it just couldn't reach the quantity you asked for.
+- **(excluded from orders)** — stock exists, but you excluded the store selling it or every remaining version of it. Undo it from the **Not in orders** tray (see below).
 - No reason shown — no store returned that card at all.
 
 Click a store name to open its homepage; click a listing row to open the product page. An **Exclude owned** toggle above the tabs drops any card already in your [imported collection](#collection-import) from both plans.
 
-Pins and per-card exclusions stay with the cards they belong to: re-running the same list keeps them, and searching a different list starts clean rather than carrying them over.
+### Steering the plan
+
+Three controls decide *which* listing each card comes from. All of them re-plan live — the totals update the moment you click, with no re-search — so you can flip one on and off to see exactly what it costs you.
+
+- **Pick the versions you want** — the tick in the **Use / Exclude** column of a results row. That card is then sourced only from the versions you ticked. You can tick **one version per copy you asked for**: a `4 Lightning Bolt` line lets you pick four different printings and buys one of each, while a `1 Lightning Bolt` line takes a single pick as before. The card header shows a running **`2 of 4 versions chosen`** badge, and the remaining ticks grey out once you've chosen a version for every copy — untick one to swap. Pick fewer versions than copies and each one still gets at least a copy, with any remainder coming from the cheapest version you picked; if your picks can't cover the full quantity, tick **Top up pinned shortfalls elsewhere** on the Order Lists tab to let the rest come from other stores.
+- **Ban a version** — the 🚫 in the same column. Useful across a multi-card search when one or two printings are wrong (wrong art, wrong condition) but you're happy with everything else the stores have: the plan just moves to the next-best listing. Picking and banning the same listing are opposites, so turning one on clears the other.
+- **Exclude a store** — the ⊖ icon in a store's header on the Order Lists tab. That store drops out of all three plans, its cards re-source elsewhere and its delivery estimate comes off the total. Its listings stay visible in Search Results — this only affects what the plans buy, not what gets searched. (To stop a store being *searched* at all, untick it in the left panel instead.)
+
+Excluded stores and banned versions collect in a **Not in orders** tray at the top of the Order Lists tab. Click any chip there to put it back, or **Clear all** to reset. They're saved preferences: they survive restarts and new searches until you undo them.
+
+Pins and per-card exclusions work the other way round — they stay with the cards they belong to, so re-running the same list keeps them and searching a different list starts clean.
 
 ### Saved Lists & Results
 
@@ -335,7 +347,10 @@ Art is fetched from Scryfall and cached locally. Check your internet connection.
 It populates once you've run at least one search — there's nothing to build a buying plan from before that.
 
 **"A card I can see in the search results isn't in the buying plan"**
-Check the **Not fully available** panel at the bottom of the Order Lists tab — it now says why next to each card. The two that surprise people: **(N stores didn't answer)** means a store was rate-limited or timed out for that card, so re-running the search usually fixes it; **(pinned listing unavailable)** means a listing you pinned for that card is out of stock, and the plan won't substitute another one unless **Top up pinned shortfalls elsewhere** is ticked.
+Check the **Not fully available** panel at the bottom of the Order Lists tab — it now says why next to each card. The three that surprise people: **(N stores didn't answer)** means a store was rate-limited or timed out for that card, so re-running the search usually fixes it; **(pinned listing unavailable)** means a listing you pinned for that card is out of stock, and the plan won't substitute another one unless **Top up pinned shortfalls elsewhere** is ticked; **(excluded from orders)** means you excluded the store or the version yourself — the **Not in orders** tray at the top of the tab lists everything you've excluded, and one click puts any of it back.
+
+**"A whole store vanished from my buying plan"**
+Look at the **Not in orders** tray at the top of the Order Lists tab. Excluding a store is remembered across restarts and new searches, so one from a previous session may still be in effect. Click its chip to put it back.
 
 **"Prices look wrong"**
 ZArchive pulls prices directly from each store at search time. If a price looks off, click the row to open the store's own product page and verify.

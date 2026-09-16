@@ -394,8 +394,14 @@ fun AndroidApp(
                                     images = vm.images,
                                     isSearching = vm.isSearching,
                                     isRefreshing = card in vm.refreshingCards,
-                                    pinnedUrl = vm.pinnedListings[card],
-                                    onTogglePin = { url -> if (vm.pinnedListings[card] == url) vm.pinnedListings.remove(card) else vm.pinnedListings[card] = url },
+                                    pinnedUrls = vm.pinnedListings[card].orEmpty().toSet(),
+                                    // A card you want four copies of can lock in four versions, one copy each.
+                                    pinCapReached = vm.pinnedCount(card) >= (vm.cardQuantities[card] ?: 1),
+                                    onTogglePin = { url -> vm.togglePin(card, url, vm.cardQuantities[card] ?: 1) },
+                                    excludedUrls = vm.excludedListings.keys,
+                                    onToggleExcludeListing = { listing ->
+                                        vm.setListingExcluded(listing, listing.url !in vm.excludedListings)
+                                    },
                                     includePartialMatches = vm.includePartialMatches,
                                     excludedFromOrder = vm.excludedCards.containsKey(card),
                                     onToggleExcludeFromOrder = { if (vm.excludedCards.containsKey(card)) vm.excludedCards.remove(card) else vm.excludedCards[card] = Unit },
@@ -451,12 +457,17 @@ fun AndroidApp(
                 CardDetailModal(
                     result = result,
                     imagePath = (result.title?.let { vm.images[it] }) ?: vm.images[result.card],
-                    isPinned = vm.pinnedListings[result.card] == result.url,
+                    isPinned = vm.isPinned(result.card, result.url),
+                    pinBlocked = !vm.isPinned(result.card, result.url) &&
+                        vm.pinnedCount(result.card) >= (vm.cardQuantities[result.card] ?: 1),
                     onTogglePin = if (detailResultAllowPin) {
-                        {
-                            if (vm.pinnedListings[result.card] == result.url) vm.pinnedListings.remove(result.card)
-                            else vm.pinnedListings[result.card] = result.url
-                        }
+                        { vm.togglePin(result.card, result.url, vm.cardQuantities[result.card] ?: 1) }
+                    } else null,
+                    isExcluded = result.url in vm.excludedListings,
+                    // Gated on the same flag as the pin: both are "which version should the plan
+                    // use" decisions, and the order-list sheet deliberately doesn't offer them.
+                    onToggleExclude = if (detailResultAllowPin) {
+                        { vm.setListingExcluded(result, result.url !in vm.excludedListings) }
                     } else null,
                     onOpenUrl = platformActions::openUrl,
                     onDismiss = { detailResult = null },

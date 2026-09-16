@@ -33,7 +33,8 @@ data class SyncedResult(
     val results: List<SearchResult>,
     val excludedCards: Set<String> = emptySet(),
     val uncheckedLines: Set<String> = emptySet(),
-    val pinnedListings: Map<String, String> = emptyMap(),
+    @Serializable(with = data.PinnedListingsSerializer::class)
+    val pinnedListings: data.PinnedListings = emptyMap(),
     val cardQuantities: Map<String, Int> = emptyMap(),
     val deleted: Boolean = false,
     val deletedAt: Long? = null,

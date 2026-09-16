@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.OpenInNew
@@ -62,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ui.theme.Mono
 import ui.theme.OnSecondaryContainer
+import ui.theme.ErrorColor
 import ui.theme.OnSurface
 import ui.theme.OnSurfaceVariant
 import ui.theme.OutlineVariant
@@ -225,7 +227,10 @@ fun CardDetailModal(
     result: SearchResult,
     imagePath: String?,
     isPinned: Boolean,
+    pinBlocked: Boolean = false,
     onTogglePin: (() -> Unit)?,
+    isExcluded: Boolean = false,
+    onToggleExclude: (() -> Unit)? = null,
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -283,7 +288,7 @@ fun CardDetailModal(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clickable { onTogglePin() }
+                        .clickable(enabled = !pinBlocked) { onTogglePin() }
                         .padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
@@ -291,7 +296,11 @@ fun CardDetailModal(
                     Icon(
                         if (isPinned) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
                         null,
-                        tint = if (isPinned) Primary else OnSurfaceVariant.copy(alpha = 0.7f),
+                        tint = when {
+                            isPinned -> Primary
+                            pinBlocked -> OnSurfaceVariant.copy(alpha = 0.25f)
+                            else -> OnSurfaceVariant.copy(alpha = 0.7f)
+                        },
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
@@ -302,6 +311,23 @@ fun CardDetailModal(
                         color = if (isPinned) Primary else OnSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                VerticalDivider(color = OutlineVariant.copy(alpha = 0.3f))
+            }
+            if (onToggleExclude != null) {
+                Box(
+                    modifier = Modifier
+                        .width(52.dp)
+                        .fillMaxHeight()
+                        .clickable { onToggleExclude() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Block,
+                        if (isExcluded) "Excluded from order lists - tap to allow" else "Never use this version in order lists",
+                        tint = if (isExcluded) ErrorColor else OnSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
                 VerticalDivider(color = OutlineVariant.copy(alpha = 0.3f))

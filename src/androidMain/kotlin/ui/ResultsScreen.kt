@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -187,7 +188,10 @@ private fun ListingCard(
     imagePath: String?,
     dimmed: Boolean,
     isPinned: Boolean,
+    pinBlocked: Boolean,
     onTogglePin: (() -> Unit)?,
+    isExcluded: Boolean,
+    onToggleExclude: (() -> Unit)?,
     onOpenUrl: (String) -> Unit,
     onCardTap: (SearchResult) -> Unit,
 ) {
@@ -257,7 +261,9 @@ private fun ListingCard(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clickable { onTogglePin() }
+                        // Inert at the cap rather than hidden: the greyed label is the explanation,
+                        // and a tap target that disappears reads as a bug.
+                        .clickable(enabled = !pinBlocked) { onTogglePin() }
                         .padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
@@ -265,7 +271,11 @@ private fun ListingCard(
                     Icon(
                         if (isPinned) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
                         null,
-                        tint = if (isPinned) Primary else OnSurfaceVariant.copy(alpha = 0.7f),
+                        tint = when {
+                            isPinned -> Primary
+                            pinBlocked -> OnSurfaceVariant.copy(alpha = 0.25f)
+                            else -> OnSurfaceVariant.copy(alpha = 0.7f)
+                        },
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
@@ -273,9 +283,32 @@ private fun ListingCard(
                         "Use this version",
                         fontSize = 12.sp,
                         fontWeight = if (isPinned) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isPinned) Primary else OnSurfaceVariant,
+                        color = when {
+                            isPinned -> Primary
+                            pinBlocked -> OnSurfaceVariant.copy(alpha = 0.35f)
+                            else -> OnSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                androidx.compose.material3.VerticalDivider(color = OutlineVariant.copy(alpha = 0.3f))
+            }
+            if (onToggleExclude != null) {
+                // Icon-only and narrow, so the two labelled tap targets either side keep their
+                // width on a phone -- the same icon-only idiom the per-card exclude already uses.
+                Box(
+                    modifier = Modifier
+                        .width(52.dp)
+                        .fillMaxHeight()
+                        .clickable { onToggleExclude() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Block,
+                        if (isExcluded) "Excluded from order lists - tap to allow" else "Never use this version in order lists",
+                        tint = if (isExcluded) ErrorColor else OnSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
                 androidx.compose.material3.VerticalDivider(color = OutlineVariant.copy(alpha = 0.3f))
@@ -304,8 +337,11 @@ private fun ListingGroup(
     dimmed: Boolean,
     emptyMessage: String?,
     card: String,
-    pinnedUrl: String?,
+    pinnedUrls: Set<String>,
+    pinCapReached: Boolean,
     onTogglePin: ((String) -> Unit)?,
+    excludedUrls: Set<String>,
+    onToggleExclude: ((SearchResult) -> Unit)?,
     onOpenUrl: (String) -> Unit,
     onCardTap: (SearchResult) -> Unit,
 ) {
@@ -325,8 +361,11 @@ private fun ListingGroup(
                     result = r,
                     imagePath = (r.title?.let { images[it] }) ?: images[card],
                     dimmed = dimmed,
-                    isPinned = pinnedUrl == r.url,
+                    isPinned = r.url in pinnedUrls,
+                    pinBlocked = pinCapReached && r.url !in pinnedUrls,
                     onTogglePin = onTogglePin?.let { fn -> { fn(r.url) } },
+                    isExcluded = r.url in excludedUrls,
+                    onToggleExclude = onToggleExclude?.let { fn -> { fn(r) } },
                     onOpenUrl = onOpenUrl,
                     onCardTap = onCardTap,
                 )
@@ -342,8 +381,11 @@ fun CardSection(
     images: Map<String, String>,
     isSearching: Boolean,
     isRefreshing: Boolean,
-    pinnedUrl: String?,
+    pinnedUrls: Set<String>,
+    pinCapReached: Boolean,
     onTogglePin: (String) -> Unit,
+    excludedUrls: Set<String>,
+    onToggleExcludeListing: ((SearchResult) -> Unit)?,
     includePartialMatches: Boolean,
     excludedFromOrder: Boolean,
     onToggleExcludeFromOrder: () -> Unit,
@@ -403,6 +445,12 @@ fun CardSection(
                 }
                 Spacer(Modifier.width(8.dp))
                 CountBadge("${allListings.size}")
+                // Silent until something is pinned, then it's the running answer to "how many more
+                // versions may I choose?" -- what the greyed-out pin rows below otherwise only imply.
+                if (pinnedUrls.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("${pinnedUrls.size}/$wantedQty pinned", fontSize = 11.sp, fontFamily = Mono, color = Primary)
+                }
                 if (isSearching || isRefreshing) {
                     Spacer(Modifier.width(8.dp))
                     CircularProgressIndicator(modifier = Modifier.size(12.dp), color = Primary, strokeWidth = 1.5.dp)
@@ -441,7 +489,8 @@ fun CardSection(
                         ListingGroup(
                             emptyList(), images, dimmed = false,
                             emptyMessage = if (isSearching) "Searching…" else "No listings found at any store",
-                            card = card, pinnedUrl = pinnedUrl, onTogglePin = onTogglePin,
+                            card = card, pinnedUrls = pinnedUrls, pinCapReached = pinCapReached, onTogglePin = onTogglePin,
+                            excludedUrls = excludedUrls, onToggleExclude = onToggleExcludeListing,
                             onOpenUrl = onOpenUrl, onCardTap = onCardTap,
                         )
                     } else if (listings.isEmpty()) {
@@ -452,7 +501,8 @@ fun CardSection(
                         if (inStock.isNotEmpty()) {
                             ListingGroup(
                                 inStock, images, dimmed = false, emptyMessage = null,
-                                card = card, pinnedUrl = pinnedUrl, onTogglePin = onTogglePin,
+                                card = card, pinnedUrls = pinnedUrls, pinCapReached = pinCapReached, onTogglePin = onTogglePin,
+                                excludedUrls = excludedUrls, onToggleExclude = onToggleExcludeListing,
                                 onOpenUrl = onOpenUrl, onCardTap = onCardTap,
                             )
                         }
@@ -486,7 +536,8 @@ fun CardSection(
                             ) {
                                 ListingGroup(
                                     outOfStock, images, dimmed = true, emptyMessage = null,
-                                    card = card, pinnedUrl = pinnedUrl, onTogglePin = onTogglePin,
+                                    card = card, pinnedUrls = pinnedUrls, pinCapReached = pinCapReached, onTogglePin = onTogglePin,
+                                    excludedUrls = excludedUrls, onToggleExclude = onToggleExcludeListing,
                                     onOpenUrl = onOpenUrl, onCardTap = onCardTap,
                                 )
                             }

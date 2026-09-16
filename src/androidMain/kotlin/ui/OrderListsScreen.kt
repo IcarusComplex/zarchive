@@ -24,9 +24,11 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Checkbox
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import data.DEFAULT_DELIVERY_ZAR
 import data.KNOWN_PLATFORMS
 import data.OrderLine
 import data.OrderShortfall
@@ -77,6 +80,7 @@ import ui.theme.OnSurfaceVariant
 import ui.theme.OutlineVariant
 import ui.theme.Primary
 import ui.theme.Secondary
+import ui.theme.SurfaceContainerHighest
 import ui.theme.SurfaceContainerLow
 import ui.theme.SurfaceContainerLowest
 import ui.theme.Tertiary
@@ -108,15 +112,17 @@ fun OrderListsScreen(vm: SearchViewModel, onOpenUrl: (String) -> Unit, onImageTa
     // directly inside the derivedStateOf block below, same as vm.results, so toggling "exclude
     // owned" or a fresh collection import both trigger a recompute.
     fun cardsForPlan() = if (vm.excludeOwnedFromOrders) vm.searchedCards.filterNot { ownedCards.ownsCard(it) } else vm.searchedCards
-    val cheapest by remember { derivedStateOf { cheapestPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls) } }
-    val fewest by remember { derivedStateOf { fewestStoresPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls) } }
+    // vm.excludedOrderStores / vm.excludedListings are read inside these blocks too, so toggling an
+    // exclusion re-plans immediately -- the same live path a streamed result row takes.
+    val cheapest by remember { derivedStateOf { cheapestPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls, DEFAULT_DELIVERY_ZAR, vm.excludedOrderStores, vm.excludedListings.keys) } }
+    val fewest by remember { derivedStateOf { fewestStoresPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls, DEFAULT_DELIVERY_ZAR, vm.excludedOrderStores, vm.excludedListings.keys) } }
     // Only computed when it's the selected strategy: it's the one plan whose cost isn't a single
     // pass over the results (see balancedPlan), so it doesn't need to run on every streamed row
     // while the user is looking at one of the other two.
     val balanced by remember {
         derivedStateOf {
             if (vm.orderStrategy != OrderStrategy.BALANCED) null
-            else balancedPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls)
+            else balancedPlan(cardsForPlan(), vm.results.toList(), vm.pinnedListings, vm.includePartialMatches, vm.cardQuantities, vm.topUpPinnedShortfalls, DEFAULT_DELIVERY_ZAR, vm.excludedOrderStores, vm.excludedListings.keys)
         }
     }
     val plan = when (strategy) {
@@ -210,6 +216,10 @@ fun OrderListsScreen(vm: SearchViewModel, onOpenUrl: (String) -> Unit, onImageTa
         }
         Spacer(Modifier.height(10.dp))
 
+        // Also before the early-return, and for the same reason as "Exclude owned" above: excluding
+        // enough stores can empty the plan, and this tray is the only way to put them back.
+        ExcludedFromOrdersTray(vm)
+
         if (!anyInStock) {
             Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
                 Text(
@@ -287,12 +297,72 @@ fun OrderListsScreen(vm: SearchViewModel, onOpenUrl: (String) -> Unit, onImageTa
         Spacer(Modifier.height(12.dp))
 
         plan.storeOrders.forEach { so ->
-            StoreOrderCard(so, vm.images, unchecked, excludedCards, priceMax, onOpenUrl, onImageTap, onCardTap, ownedCards)
+            StoreOrderCard(so, vm.images, unchecked, excludedCards, priceMax, onOpenUrl, onImageTap, onCardTap, ownedCards,
+                onExcludeStore = { vm.setOrderStoreExcluded(so.store, true) })
             Spacer(Modifier.height(12.dp))
         }
         if (!vm.isSearching && plan.uncoveredCards.isNotEmpty()) {
             UncoveredCard(plan.uncoveredCards, ownedCards)
         }
+    }
+}
+
+/**
+ * The stores and individual listings taken out of the order plans, and the only way to put them
+ * back -- an excluded store has no store card left to un-exclude from. Hidden when nothing is
+ * excluded. Desktop's equivalent is `ExcludedFromOrdersTray` in ui/App.kt.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExcludedFromOrdersTray(vm: SearchViewModel) {
+    val stores = vm.excludedOrderStores.sorted()
+    val listings = vm.excludedListings.entries.sortedBy { it.value }
+    if (stores.isEmpty() && listings.isEmpty()) return
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = SurfaceContainerLowest,
+        border = BorderStroke(1.dp, OutlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Block, null, tint = ErrorColor.copy(alpha = 0.8f), modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("Not in orders (${stores.size + listings.size})", fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold, color = OnSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                Text("Clear all", fontSize = 11.sp, color = Primary,
+                    modifier = Modifier.clickable { vm.clearOrderExclusions() }.padding(4.dp))
+            }
+            Spacer(Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                stores.forEach { store ->
+                    ExcludedChip(Icons.Default.Storefront, store) { vm.setOrderStoreExcluded(store, false) }
+                }
+                listings.forEach { (url, label) ->
+                    ExcludedChip(Icons.Default.Block, label) { vm.allowListingUrl(url) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExcludedChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onRestore: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(SurfaceContainerHighest)
+            .border(1.dp, OutlineVariant, RoundedCornerShape(4.dp))
+            .clickable(onClick = onRestore)
+            .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+    ) {
+        Icon(icon, null, tint = OnSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.size(13.dp))
+        Text(label, fontSize = 11.sp, color = OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.Default.Close, "Put back into order plans", tint = OnSurfaceVariant, modifier = Modifier.size(13.dp))
     }
 }
 
@@ -316,6 +386,7 @@ private fun StoreOrderCard(
     onImageTap: (String) -> Unit,
     onCardTap: (SearchResult) -> Unit,
     ownedCards: Set<String> = emptySet(),
+    onExcludeStore: (() -> Unit)? = null,
 ) {
     val activeLines = order.lines
         .filter { !unchecked.containsKey(it.listing.url) && !excludedCards.containsKey(it.card) && (priceMax == null || (it.listing.priceZar ?: 0.0) <= priceMax) }
@@ -462,6 +533,17 @@ private fun StoreOrderCard(
                             )
                         }
                     }
+                    Spacer(Modifier.width(10.dp))
+                }
+                if (onExcludeStore != null) {
+                    // Its own clickable, so the tap is consumed here rather than falling through to
+                    // the header row's "open the store".
+                    Icon(
+                        Icons.Default.RemoveCircleOutline,
+                        "Exclude ${order.store} from order plans",
+                        tint = OnSurfaceVariant,
+                        modifier = Modifier.size(16.dp).clickable(onClick = onExcludeStore),
+                    )
                     Spacer(Modifier.width(10.dp))
                 }
                 Icon(Icons.Default.OpenInNew, "Open store", tint = OnSurfaceVariant, modifier = Modifier.size(16.dp))

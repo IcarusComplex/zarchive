@@ -18,7 +18,7 @@ data class LoadedResultSnapshot(
     val results: List<SearchResult>,
     val excludedCards: Set<String>,
     val uncheckedLines: Set<String>,
-    val pinnedListings: Map<String, String>,
+    val pinnedListings: PinnedListings,
     val cardQuantities: Map<String, Int> = emptyMap(),
 )
 
@@ -39,7 +39,7 @@ data class SyncedResultRecord(
     val results: List<SearchResult>,
     val excludedCards: Set<String>,
     val uncheckedLines: Set<String>,
-    val pinnedListings: Map<String, String>,
+    val pinnedListings: PinnedListings,
     val cardQuantities: Map<String, Int> = emptyMap(),
     val deleted: Boolean = false,
     val deletedAt: Long? = null,
@@ -59,7 +59,7 @@ interface SearchResultRepo {
         results: List<SearchResult>,
         excludedCards: Set<String>,
         uncheckedLines: Set<String>,
-        pinnedListings: Map<String, String>,
+        pinnedListings: PinnedListings,
         cardQuantities: Map<String, Int> = emptyMap(),
     )
 
@@ -71,7 +71,7 @@ interface SearchResultRepo {
         results: List<SearchResult>,
         excludedCards: Set<String>,
         uncheckedLines: Set<String>,
-        pinnedListings: Map<String, String>,
+        pinnedListings: PinnedListings,
         cardQuantities: Map<String, Int> = emptyMap(),
     )
 

@@ -254,7 +254,7 @@ class OrderOptimizerTest {
         )
         val plan = cheapestPlan(
             listOf("Bolt"), results,
-            pinnedListings = mapOf("Bolt" to "https://example.com/pin"),
+            pinnedListings = mapOf("Bolt" to listOf("https://example.com/pin")),
             quantities = mapOf("Bolt" to 4),
             topUpPinnedShortfalls = false,
         )
@@ -275,7 +275,7 @@ class OrderOptimizerTest {
         )
         val plan = cheapestPlan(
             listOf("Bolt"), results,
-            pinnedListings = mapOf("Bolt" to "https://example.com/pin"),
+            pinnedListings = mapOf("Bolt" to listOf("https://example.com/pin")),
             quantities = mapOf("Bolt" to 4),
             topUpPinnedShortfalls = true,
         )
@@ -324,7 +324,7 @@ class OrderOptimizerTest {
         )
         val plan = cheapestPlan(
             listOf("Bolt"), results,
-            pinnedListings = mapOf("Bolt" to "https://example.com/pin"),
+            pinnedListings = mapOf("Bolt" to listOf("https://example.com/pin")),
         )
         assertTrue(plan.storeOrders.isEmpty())
         val shortfall = plan.uncoveredCards.single()
@@ -339,7 +339,7 @@ class OrderOptimizerTest {
         )
         val plan = fewestStoresPlan(
             listOf("Bolt"), results,
-            pinnedListings = mapOf("Bolt" to "https://example.com/pin"),
+            pinnedListings = mapOf("Bolt" to listOf("https://example.com/pin")),
         )
         assertEquals(ShortfallReason.PINNED_UNAVAILABLE, plan.uncoveredCards.single().reason)
     }
@@ -353,7 +353,7 @@ class OrderOptimizerTest {
         )
         val plan = cheapestPlan(
             listOf("Bolt"), results,
-            pinnedListings = mapOf("Bolt" to "https://example.com/pin"),
+            pinnedListings = mapOf("Bolt" to listOf("https://example.com/pin")),
             topUpPinnedShortfalls = true,
         )
         assertTrue(plan.uncoveredCards.isEmpty())

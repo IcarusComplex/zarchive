@@ -28,7 +28,8 @@ data class ExportedResult(
     val results: List<SearchResult>,
     val excludedCards: Set<String> = emptySet(),
     val uncheckedLines: Set<String> = emptySet(),
-    val pinnedListings: Map<String, String> = emptyMap(),
+    @Serializable(with = PinnedListingsSerializer::class)
+    val pinnedListings: PinnedListings = emptyMap(),
     val cardQuantities: Map<String, Int> = emptyMap(),
 )
 
@@ -100,7 +101,7 @@ data class MergedResultData(
     val results: List<SearchResult>,
     val excludedCards: Set<String>,
     val uncheckedLines: Set<String>,
-    val pinnedListings: Map<String, String>,
+    val pinnedListings: PinnedListings,
     val cardQuantities: Map<String, Int> = emptyMap(),
 )
 
@@ -114,8 +115,8 @@ fun mergeResultData(
     incomingExcluded: Set<String>,
     localUnchecked: Set<String>,
     incomingUnchecked: Set<String>,
-    localPinned: Map<String, String>,
-    incomingPinned: Map<String, String>,
+    localPinned: PinnedListings,
+    incomingPinned: PinnedListings,
     localCardQuantities: Map<String, Int> = emptyMap(),
     incomingCardQuantities: Map<String, Int> = emptyMap(),
 ): MergedResultData {

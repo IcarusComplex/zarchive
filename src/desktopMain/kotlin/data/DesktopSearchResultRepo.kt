@@ -47,7 +47,7 @@ class DesktopSearchResultRepo : SearchResultRepo {
         results: List<SearchResult>,
         excludedCards: Set<String>,
         uncheckedLines: Set<String>,
-        pinnedListings: Map<String, String>,
+        pinnedListings: PinnedListings,
         cardQuantities: Map<String, Int>,
     ): Unit = withContext(Dispatchers.IO) {
         val n = name; val d = description; val now = System.currentTimeMillis()
@@ -55,7 +55,7 @@ class DesktopSearchResultRepo : SearchResultRepo {
         val resultsEnc  = json.encodeToString(results)
         val excludedEnc = json.encodeToString(excludedCards.toList())
         val uncheckedEnc = json.encodeToString(uncheckedLines.toList())
-        val pinnedEnc   = json.encodeToString(pinnedListings)
+        val pinnedEnc   = json.encodePinnedListings(pinnedListings)
         val quantitiesEnc = json.encodeToString(cardQuantities)
         transaction {
             SavedResultSnapshots.insert {
@@ -85,7 +85,7 @@ class DesktopSearchResultRepo : SearchResultRepo {
         results: List<SearchResult>,
         excludedCards: Set<String>,
         uncheckedLines: Set<String>,
-        pinnedListings: Map<String, String>,
+        pinnedListings: PinnedListings,
         cardQuantities: Map<String, Int>,
     ): Unit = withContext(Dispatchers.IO) {
         val lid = id; val n = name; val d = description; val now = System.currentTimeMillis()
@@ -93,7 +93,7 @@ class DesktopSearchResultRepo : SearchResultRepo {
         val resultsEnc  = json.encodeToString(results)
         val excludedEnc = json.encodeToString(excludedCards.toList())
         val uncheckedEnc = json.encodeToString(uncheckedLines.toList())
-        val pinnedEnc   = json.encodeToString(pinnedListings)
+        val pinnedEnc   = json.encodePinnedListings(pinnedListings)
         val quantitiesEnc = json.encodeToString(cardQuantities)
         transaction {
             SavedResultSnapshots.update({ Op.build { SavedResultSnapshots.id eq lid } }) {
@@ -124,7 +124,7 @@ class DesktopSearchResultRepo : SearchResultRepo {
             results        = json.decodeFromString(row[SavedResultSnapshots.resultsJson]),
             excludedCards  = json.decodeFromString<List<String>>(row[SavedResultSnapshots.excludedCardsJson] ?: "[]").toSet(),
             uncheckedLines = json.decodeFromString<List<String>>(row[SavedResultSnapshots.uncheckedLinesJson] ?: "[]").toSet(),
-            pinnedListings = json.decodeFromString(row[SavedResultSnapshots.pinnedListingsJson] ?: "{}"),
+            pinnedListings = json.decodePinnedListings(row[SavedResultSnapshots.pinnedListingsJson]),
             cardQuantities = json.decodeFromString(row[SavedResultSnapshots.cardQuantitiesJson] ?: "{}"),
         )
     }
@@ -155,7 +155,7 @@ class DesktopSearchResultRepo : SearchResultRepo {
                     results        = json.decodeFromString(row[SavedResultSnapshots.resultsJson]),
                     excludedCards  = json.decodeFromString<List<String>>(row[SavedResultSnapshots.excludedCardsJson] ?: "[]").toSet(),
                     uncheckedLines = json.decodeFromString<List<String>>(row[SavedResultSnapshots.uncheckedLinesJson] ?: "[]").toSet(),
-                    pinnedListings = json.decodeFromString(row[SavedResultSnapshots.pinnedListingsJson] ?: "{}"),
+                    pinnedListings = json.decodePinnedListings(row[SavedResultSnapshots.pinnedListingsJson]),
                     cardQuantities = json.decodeFromString(row[SavedResultSnapshots.cardQuantitiesJson] ?: "{}"),
                     deleted        = row[SavedResultSnapshots.deleted],
                     deletedAt      = row[SavedResultSnapshots.deletedAt],
@@ -170,7 +170,7 @@ class DesktopSearchResultRepo : SearchResultRepo {
         val resultsEnc   = json.encodeToString(record.results)
         val excludedEnc  = json.encodeToString(record.excludedCards.toList())
         val uncheckedEnc = json.encodeToString(record.uncheckedLines.toList())
-        val pinnedEnc    = json.encodeToString(record.pinnedListings)
+        val pinnedEnc    = json.encodePinnedListings(record.pinnedListings)
         val quantitiesEnc = json.encodeToString(record.cardQuantities)
         transaction {
             val existingId = SavedResultSnapshots.selectAll()

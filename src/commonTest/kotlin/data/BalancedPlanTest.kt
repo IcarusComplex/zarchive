@@ -142,7 +142,7 @@ class BalancedPlanTest {
         )
         val plan = balancedPlan(
             listOf("Bolt", "Spear"), results,
-            pinnedListings = mapOf("Bolt" to "https://example.com/pin"),
+            pinnedListings = mapOf("Bolt" to listOf("https://example.com/pin")),
         )
         assertEquals(1, plan.storeCount)
         assertEquals("StoreA", plan.storeOrders.single().store)
@@ -158,7 +158,7 @@ class BalancedPlanTest {
         )
         val plan = balancedPlan(
             listOf("Bolt"), results,
-            pinnedListings = mapOf("Bolt" to "https://example.com/pin"),
+            pinnedListings = mapOf("Bolt" to listOf("https://example.com/pin")),
         )
         assertTrue(plan.storeOrders.isEmpty())
         assertEquals(ShortfallReason.PINNED_UNAVAILABLE, plan.uncoveredCards.single().reason)
@@ -222,7 +222,7 @@ class BalancedPlanTest {
             // what this brute force models (it costs each subset with the pin simply honoured).
             val pins = results.takeIf { rng.nextInt(100) < 30 }
                 ?.random(rng)
-                ?.let { mapOf(it.card to it.url) }
+                ?.let { mapOf(it.card to listOf(it.url)) }
                 .orEmpty()
 
             val plan = balancedPlan(cards, results, pinnedListings = pins, quantities = quantities, deliveryPerStore = delivery)
@@ -234,6 +234,45 @@ class BalancedPlanTest {
         }
     }
 
+    // Same sweep, with a store excluded from the plan. An excluded store is a bit that must stay
+    // clear, so the honest reference is the same brute force run over the results it can still see
+    // -- which is also the property that would break first if exclusions were ever applied somewhere
+    // downstream of the bitmask universe instead of before it.
+    @Test fun `matches brute force when a store is excluded from the plan`() {
+        val rng = Random(20260916)
+        repeat(60) { iteration ->
+            val storeCount = 3 + rng.nextInt(4)          // 3..6 stores, so excluding one leaves >= 2
+            val cardCount = 1 + rng.nextInt(5)
+            val stores = (0 until storeCount).map { "Store$it" }
+            val cards = (0 until cardCount).map { "Card$it" }
+            val quantities = cards.associateWith { 1 + rng.nextInt(2) }
+            val results = mutableListOf<SearchResult>()
+            for (card in cards) for (store in stores) {
+                if (rng.nextInt(100) < 55) {
+                    results += result(
+                        card, store,
+                        price = (5 + rng.nextInt(400)).toDouble(),
+                        stockQty = if (rng.nextInt(100) < 40) 1 + rng.nextInt(2) else null,
+                    )
+                }
+            }
+            val excluded = setOf(stores.random(rng))
+            val delivery = listOf(0.5, 30.0, 110.0, 900.0)[rng.nextInt(4)]
+
+            val plan = balancedPlan(
+                cards, results, quantities = quantities,
+                deliveryPerStore = delivery, excludedStores = excluded,
+            )
+            val visible = results.filter { it.store !in excluded }
+            val brute = bruteForce(cards, stores - excluded, visible, emptyMap(), quantities, delivery)
+            assertEquals(
+                brute, plan.allInTotal, 0.001,
+                "instance $iteration: search found ${plan.allInTotal}, brute force says $brute",
+            )
+            assertTrue(plan.storeOrders.none { it.store in excluded }, "instance $iteration bought from an excluded store")
+        }
+    }
+
     // Reference implementation: try every subset of stores, cost each one with cheapestPlan (which
     // is optimal *within* a fixed store set), and keep the cheapest that still covers as much as
     // the full set does.
@@ -241,7 +280,7 @@ class BalancedPlanTest {
         cards: List<String>,
         stores: List<String>,
         results: List<SearchResult>,
-        pins: Map<String, String>,
+        pins: PinnedListings,
         quantities: Map<String, Int>,
         delivery: Double,
     ): Double {
