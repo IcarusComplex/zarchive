@@ -66,6 +66,13 @@ val CHANGELOG: Map<String, List<String>> = mapOf(
     "1.1.26" to listOf(
         "Cheapest total and Fewest packages now show the delivery estimate and the all-in figure too, the same way Balanced always has. Only Balanced picks stores to minimise that number, but seeing it on all three lets you compare them properly -- Cheapest total often wins on card prices and loses on all-in by splitting the order across more shops.",
     ),
+    "1.1.27" to listOf(
+        "You can now pick more than one version of a card. If you asked for 4 copies, tick up to 4 different printings with \"Use this version\" and the order lists buy one of each.",
+        "New: ban a single version from your orders with the crossed-out circle next to \"Use this version\". The order lists just move on to the next-best listing -- handy when one printing has the wrong art or condition but everything else is fine.",
+        "New: exclude a whole store from your orders with the icon in its header on the Order Lists tab. Its cards are re-sourced from other shops and its delivery estimate drops off the total. The store is still searched and its listings still show in Search Results.",
+        "Banned versions and excluded stores are remembered across restarts and new searches, and are listed in a new \"Not in orders\" tray at the top of the Order Lists tab -- tap any of them to undo it, or Clear all.",
+        "A card that's only missing from your orders because of your own exclusions now says \"excluded from orders\" instead of looking like no store has it.",
+    ),
 )
 
 /**

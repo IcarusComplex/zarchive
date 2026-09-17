@@ -229,7 +229,7 @@ These were the hard-won fixes — keep them:
       stores) was unusable; the current one is ~7 ms, guarded by `BalancedPlanPerfTest`.
       `BalancedPlanTest` cross-checks optimality against an exhaustive 2^n sweep on 60 random
       instances — keep that test if the search is ever tuned further.
-      **Pins:** the pinned listing's store is forced open, so its parcel is a fixed cost the rest of
+      **Pins:** every pinned listing's store is forced open, so its parcel is a fixed cost the rest of
       the plan optimises around (matches "the pinned version is fixed"). **Coverage first:** all
       three strategies buy every copy the full store set could supply, so `uncoveredCards` means the
       same thing in each — a subset that covers less is rejected outright rather than looking cheap.
@@ -242,6 +242,22 @@ These were the hard-won fixes — keep them:
       and loses on `allInTotal`. `balancedPlan`'s two `cheapestPlan` fallbacks (free delivery, and
       the `BALANCED_MAX_STORES` overflow guard) must pass their own `deliveryPerStore` through, so
       `balancedPlan(deliveryPerStore = 0.0)` still reports zero delivery.
+    - **Multi-pin (`PinnedListings = Map<card, List<url>>`, `data/PinnedListings.kt`):** a card
+      wanted N times can pin up to N versions (`SearchViewModel.togglePin` owns the cap and refuses
+      a pin past it). `candidatePool` expresses "one copy from each pinned version, then the spare
+      from the pinned versions cheapest-first" as a list of `PoolEntry(listing, units)` — the same
+      listing can sit at two positions, and the second pass is capped at exactly the spare quantity
+      so a store-restricted consumer (fewest-stores slice, balanced subset search) can't let one
+      deep-stock pin swallow the whole quantity. `consume` merges repeat entries into one
+      `OrderLine`. `PinnedListingsSerializer` still reads the old one-URL-per-card JSON shape
+      (saved snapshots, Drive sync blobs, exports all carry it); writes always use the list shape.
+    - **Order-plan exclusions (`excludedStores` by store name, `excludedListings` by URL):**
+      applied only in `orderablePools`, never at search time — results stay visible, only the plan
+      narrows. Excluding a listing clears its pin and pinning clears its exclusion (opposites).
+      Both are **persisted global preferences** (`orders.excludedStores` /
+      `orders.excludedListings` settings), deliberately untouched by
+      `dropOrderStateOutsideCardSet` and `clearAll`; the "Not in orders" tray is where they're
+      reviewed and undone. A card emptied by them reports `ShortfallReason.EXCLUDED`.
   `OrderListsPane` has a strategy toggle, a totals row (`PlanStat`), a `StoreOrderCard` per store
   (header opens the store, each `OrderLineRow` opens the listing), and an `UncoveredCard` listing
   cards not in stock anywhere. `STORES[store]` supplies the per-store header URL.
@@ -250,9 +266,11 @@ These were the hard-won fixes — keep them:
   card nobody stocks (this cost a long debug session — Sept 2026). `OrderShortfall` now carries
   `reason` + the evidence behind it (`erroredStores`, `listingsSeen`), computed from the **raw**
   results (the rows `inStockOnly()` discards are exactly the interesting ones):
-    - `PINNED_UNAVAILABLE` — a pin is set and its URL isn't among the card's in-stock rows. A pin
-      means "source here only", so `candidatePool` returns an empty pool; without this reason the
-      card looks identical to one no store has.
+    - `EXCLUDED` — in-stock supply existed but the user's own order-plan exclusions removed it.
+      Ranked above the others: it's the whole explanation, and one the user can undo instantly.
+    - `PINNED_UNAVAILABLE` — pins are set and none of their URLs is among the card's in-stock rows
+      (losing only some is plain `PARTIAL`). A pin means "source here only", so `candidatePool`
+      returns an empty pool; without this reason the card looks identical to one no store has.
     - `INCOMPLETE` — ≥1 store left a title-less row with an error note (≠ `NOTE_NOT_STOCKED`), i.e.
       we never got an answer. Wins over `OUT_OF_STOCK` because "re-run it" is the useful advice.
     - `OUT_OF_STOCK` / `NOT_STOCKED` / `PARTIAL` (found > 0). `shortfallReasonLabel` (common) is the
