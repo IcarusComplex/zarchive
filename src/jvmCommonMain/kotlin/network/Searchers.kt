@@ -12,6 +12,7 @@ import io.ktor.client.statement.*
 import io.ktor.http.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.*
 import org.jsoup.Jsoup
@@ -1039,6 +1040,251 @@ suspend fun searchUntappedPotential(client: HttpClient, base: String, card: Stri
             note = availabilityNote(available),
             setHint = setHint,
             stockQty = stock.takeIf { it > 0 },
+        )
+    }
+}
+
+// ── Aethervault commerce API (GreedyGold, relaunched Dec 2026) ──────────────────────────────────
+//
+// greedygold.com is a static storefront whose catalogue script calls a cross-origin JSON API
+// (`MANAVAULT_CATALOGUE_RUNTIME_CONFIG` in /assets/manavault-catalogue-config.*.js). Each item is
+// one specific inventory line (printing + condition + finish + language), already carrying an
+// authoritative Scryfall set code and a live sellable quantity, so no per-product fetch is needed.
+// The search is a loose substring match ("sol ring" also returns "Desolate Lighthouse") --
+// isRelevant filters it back down. Only in-stock lines are returned; there's no sold-out listing.
+const val AETHERVAULT_API_HOST = "api.aethervault.co.za"
+private const val AETHERVAULT_PRODUCTS_URL = "https://$AETHERVAULT_API_HOST/api/commerce/persistent/products"
+private const val AETHERVAULT_PAGE_SIZE = 100   // the API honours up to at least 100
+private const val AETHERVAULT_MAX_PAGES = 4
+
+/** "(Foil, Japanese, LP)"-style qualifier list, or "" when there's nothing to say. */
+private fun listingQualifiers(vararg parts: String?): String {
+    val kept = parts.filterNotNull().filter { it.isNotBlank() }
+    return if (kept.isEmpty()) "" else " (${kept.joinToString(", ")})"
+}
+
+suspend fun searchAethervault(client: HttpClient, base: String, card: String, qty: Int = 1): List<SearchResult> {
+    val out = mutableListOf<SearchResult>()
+    var cursor: String? = null
+    var page = 0
+    do {
+        val resp = client.get(AETHERVAULT_PRODUCTS_URL) {
+            parameter("search", card)
+            parameter("sort", "price_asc")
+            parameter("limit", AETHERVAULT_PAGE_SIZE)
+            cursor?.let { parameter("cursor", it) }
+            // The API is CORS-scoped to the storefront's own origin.
+            headers[HttpHeaders.Accept] = "application/json"
+            headers[HttpHeaders.Origin] = base
+            headers[HttpHeaders.Referrer] = "$base/"
+            headers["sec-fetch-dest"] = "empty"
+            headers["sec-fetch-mode"] = "cors"
+            headers["sec-fetch-site"] = "cross-site"
+        }
+        checkStatus(resp)
+        val data = try {
+            Json.parseToJsonElement(resp.bodyAsText()).jsonObject["data"]?.jsonObject
+        } catch (_: Exception) { null } ?: break
+        val items = data["items"]?.jsonArray ?: break
+
+        for (el in items) {
+            val obj = el.jsonObject
+            val name = (obj["baseTitle"] ?: obj["title"])?.jsonPrimitive?.contentOrNull?.trim() ?: continue
+            if (!isRelevant(card, name)) continue
+            val productId = obj["productId"]?.jsonPrimitive?.contentOrNull ?: continue
+            val setCode = obj["setCode"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val finish = when (obj["finish"]?.jsonPrimitive?.contentOrNull?.uppercase()) {
+                "FOIL" -> "Foil"
+                "ETCHED" -> "Etched Foil"
+                else -> null
+            }
+            val language = obj["languageName"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { obj["language"]?.jsonPrimitive?.contentOrNull != "en" }
+            val condition = obj["condition"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it != "near_mint" && it != "mint" }
+                ?.split('_')?.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+            // "Name (Foil, Japanese) [CODE]": the bracketed upper-case code is what
+            // CardImageService's SET_CODE_RE reads, and it keeps titles (the UI's image key)
+            // distinct per printing. normalizeCardName strips both groups for matching.
+            val title = name + listingQualifiers(finish, language, condition) +
+                (setCode?.let { " [${it.uppercase()}]" } ?: "")
+
+            val sellable = (obj["sellableQuantity"] ?: obj["availableQuantity"])?.jsonPrimitive?.intOrNull ?: 0
+            val purchasable = obj["isPurchasable"]?.jsonPrimitive?.booleanOrNull ?: true
+            val available = purchasable && sellable > 0
+            val minor = obj["price"]?.jsonObject?.get("amountMinor")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+
+            out += SearchResult(
+                store = "",
+                card = card,
+                title = title,
+                priceZar = minor?.let { it / 100.0 },
+                available = available,
+                url = "$base/products/${java.net.URLEncoder.encode(productId, "UTF-8")}",
+                note = availabilityNote(available),
+                setHint = setCode,
+                stockQty = sellable.takeIf { it > 0 },
+            )
+        }
+        cursor = data["nextCursor"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        page++
+    } while (cursor != null && page < AETHERVAULT_MAX_PAGES)
+    return out
+}
+
+// ── Chunky's Vault (static inventory JSON, Dec 2026) ─────────────────────────────────────────────
+//
+// chunkysvault.co.za has no search endpoint: the page downloads its whole Deckbox-synced
+// inventory (`inventory-c.json`, ~330 KB, column-wise) and filters client-side; orders go over
+// WhatsApp. We do the same -- one download per session (TTL-cached) serves every card, instead of
+// one request per card. Prices in the file are Deckbox **USD cents**; the page turns them into
+// Rand with constants defined in its own inline script (multiplier, foreign-language discount,
+// minimum price), which we read from the homepage so a repricing there is picked up here, with
+// the values seen in Dec 2026 as the fallback. `/api/reserved` lists copies held by other people's
+// pending orders; the page subtracts them from stock, so we do too (best-effort).
+private object ChunkysVaultInventory {
+    class Row(
+        val rowId: String, val name: String, val qty: Int, val priceCents: Double?,
+        val set: String?, val condition: String?, val language: String?, val foil: Boolean,
+    )
+    class Pricing(
+        val zarMultiplier: Double, val minCardRand: Double,
+        val foreignFactor: Double, val foreignExcludedSets: Regex,
+    )
+    class Snapshot(val rows: List<Row>, val held: Map<String, Int>, val pricing: Pricing, val fetchedAt: Long)
+
+    private const val TTL_MS = 5 * 60 * 1000L
+    private val mutex = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var cached: Pair<String, Snapshot>? = null
+
+    private val NUM_CONST_RE = { name: String -> Regex("""const\s+$name\s*=\s*([\d.]+)""") }
+    private val EXCLUDED_SETS_RE = Regex("""const\s+FOREIGN_DISCOUNT_EXCLUDED_SETS\s*=\s*/(.+?)/([a-z]*)\s*;""")
+
+    suspend fun get(client: HttpClient, base: String): Snapshot {
+        cached?.let { (b, s) -> if (b == base && System.currentTimeMillis() - s.fetchedAt < TTL_MS) return s }
+        return mutex.withLock {
+            cached?.let { (b, s) -> if (b == base && System.currentTimeMillis() - s.fetchedAt < TTL_MS) return@withLock s }
+            val fresh = Snapshot(fetchRows(client, base), fetchHeld(client, base), fetchPricing(client, base),
+                System.currentTimeMillis())
+            cached = base to fresh
+            fresh
+        }
+    }
+
+    private suspend fun fetchRows(client: HttpClient, base: String): List<Row> {
+        var resp = client.get("$base/inventory-c.json") { headers[HttpHeaders.Accept] = "application/json" }
+        if (resp.status.value == 404) {
+            resp = client.get("$base/inventory.json") { headers[HttpHeaders.Accept] = "application/json" }
+        }
+        checkStatus(resp)
+        val root = Json.parseToJsonElement(resp.bodyAsText()).jsonObject
+        val cols = root["cols"]?.jsonObject
+        return if (cols != null) expandColumns(cols, root["tables"]?.jsonObject) else
+            root["cards"]?.jsonArray?.mapNotNull { rowFrom(it.jsonObject) } ?: emptyList()
+    }
+
+    // Mirrors the page's expandColumns(): values of a column with a lookup table are indexes into it.
+    private fun expandColumns(cols: JsonObject, tables: JsonObject?): List<Row> {
+        val n = cols["row_id"]?.jsonArray?.size ?: return emptyList()
+        return (0 until n).mapNotNull { i ->
+            fun raw(k: String): JsonPrimitive? =
+                (cols[k]?.jsonArray?.getOrNull(i) as? JsonPrimitive)?.takeIf { it !is JsonNull }
+            fun str(k: String): String? {
+                val v = raw(k) ?: return null
+                val table = tables?.get(k)?.jsonArray
+                return if (table != null) v.intOrNull?.let { table.getOrNull(it)?.jsonPrimitive?.contentOrNull }
+                       else v.contentOrNull
+            }
+            val name = str("name") ?: return@mapNotNull null
+            Row(
+                rowId = str("row_id") ?: return@mapNotNull null,
+                name = name,
+                qty = raw("qty")?.intOrNull ?: 0,
+                priceCents = raw("price_cents")?.doubleOrNull,
+                set = str("set"),
+                condition = str("condition"),
+                language = str("language"),
+                foil = raw("foil")?.let { it.intOrNull == 1 || it.booleanOrNull == true } ?: false,
+            )
+        }
+    }
+
+    private fun rowFrom(o: JsonObject): Row? {
+        fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
+        return Row(
+            rowId = s("row_id") ?: return null, name = s("name") ?: return null,
+            qty = (o["qty"] as? JsonPrimitive)?.intOrNull ?: 0,
+            priceCents = (o["price_cents"] as? JsonPrimitive)?.doubleOrNull,
+            set = s("set"), condition = s("condition"), language = s("language"),
+            foil = (o["foil"] as? JsonPrimitive)?.booleanOrNull ?: false,
+        )
+    }
+
+    private suspend fun fetchHeld(client: HttpClient, base: String): Map<String, Int> = try {
+        val resp = client.get("$base/api/reserved") { headers[HttpHeaders.Accept] = "application/json" }
+        if (resp.status.value !in 200..299) emptyMap() else
+            Json.parseToJsonElement(resp.bodyAsText()).jsonObject["held"]?.jsonObject
+                ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.intOrNull?.let { k to it } }?.toMap()
+                ?: emptyMap()
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyMap() }
+
+    private suspend fun fetchPricing(client: HttpClient, base: String): Pricing {
+        val html = try { client.get("$base/").bodyAsText() }
+                   catch (e: CancellationException) { throw e } catch (_: Exception) { "" }
+        fun num(name: String, default: Double) =
+            NUM_CONST_RE(name).find(html)?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it > 0 } ?: default
+        val excluded = EXCLUDED_SETS_RE.find(html)?.let { m ->
+            runCatching { Regex(m.groupValues[1], if ('i' in m.groupValues[2]) setOf(RegexOption.IGNORE_CASE) else emptySet()) }.getOrNull()
+        } ?: Regex("mystical archive", RegexOption.IGNORE_CASE)
+        return Pricing(
+            zarMultiplier = num("ZAR_MULTIPLIER", 16.5),
+            minCardRand = num("MIN_CARD_RAND", 10.0),
+            foreignFactor = num("FOREIGN_PRICE_FACTOR", 0.75),
+            foreignExcludedSets = excluded,
+        )
+    }
+
+    /** The Rand price the site shows for [row] -- same steps, same order, as its normalizeCards(). */
+    fun priceZar(row: Row, p: Pricing): Double? {
+        var cents = row.priceCents ?: return null
+        if (row.language != null && row.language != "English" && !p.foreignExcludedSets.containsMatchIn(row.set ?: "")) {
+            cents = Math.round(cents * p.foreignFactor).toDouble()
+        }
+        val minCents = p.minCardRand * 100 / p.zarMultiplier
+        if (cents < minCents) cents = minCents
+        return Math.round(cents * p.zarMultiplier) / 100.0
+    }
+}
+
+private val CONDITION_PAREN_RE = Regex("""\(([^)]*)\)""")
+
+suspend fun searchChunkysVault(client: HttpClient, base: String, card: String, qty: Int = 1): List<SearchResult> {
+    val snap = ChunkysVaultInventory.get(client, base)
+    return snap.rows.filter { isRelevant(card, it.name) }.map { row ->
+        val left = (row.qty - (snap.held[row.rowId] ?: 0)).coerceAtLeast(0)
+        val available = left > 0
+        // "Good (Lightly Played)" -> "Lightly Played": no nested parens inside the qualifier group.
+        val condition = row.condition
+            ?.let { c -> CONDITION_PAREN_RE.find(c)?.groupValues?.get(1) ?: c }
+            ?.takeIf { it != "Near Mint" && it != "Mint" }
+        val title = row.name +
+            listingQualifiers(if (row.foil) "Foil" else null, row.language?.takeIf { it != "English" }, condition) +
+            (row.set?.let { " [$it]" } ?: "")
+        // The page reads ?q= and ?set= on load (applyURLParams), so this lands on the filtered grid.
+        val url = buildString {
+            append("$base/?q=").append(java.net.URLEncoder.encode(row.name, "UTF-8"))
+            row.set?.let { append("&set=").append(java.net.URLEncoder.encode(it, "UTF-8")) }
+        }
+        SearchResult(
+            store = "",
+            card = card,
+            title = title,
+            priceZar = ChunkysVaultInventory.priceZar(row, snap.pricing),
+            available = available,
+            url = url,
+            note = availabilityNote(available),
+            setHint = row.set,
+            stockQty = left.takeIf { it > 0 },
         )
     }
 }

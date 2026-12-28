@@ -33,7 +33,11 @@ object SearchClassifier {
     // calls, not inflated by counting Shopify's own internal candidate-fetch fan-out on top.
     private fun browsingWeight(platform: Platform): Double = when (platform) {
         Platform.SHOPIFY, Platform.WOOCOMMERCE, Platform.WC_STORE_API, Platform.BIGCOMMERCE,
-        Platform.PRESTASHOP, Platform.UNTAPPED_API, Platform.OPENCART, Platform.WARREN_API -> 1.0
+        Platform.PRESTASHOP, Platform.UNTAPPED_API, Platform.AETHERVAULT_API, Platform.OPENCART,
+        Platform.WARREN_API -> 1.0
+        // Chunky's Vault downloads its whole inventory once per session and matches every card
+        // locally -- a 1-card and an 80-card search cost it the same 3 requests.
+        Platform.CHUNKYS_VAULT,
         Platform.BROWSER, Platform.UNKNOWN, Platform.UNREACHABLE -> 0.0
     }
 

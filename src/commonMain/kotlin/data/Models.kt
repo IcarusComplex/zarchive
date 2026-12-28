@@ -47,7 +47,7 @@ fun SearchResult.reconcileZeroStock(): SearchResult =
     if (stockQty == 0) copy(available = false, stockQty = null, note = "Out of stock") else this
 
 
-enum class Platform { SHOPIFY, WOOCOMMERCE, WC_STORE_API, OPENCART, BIGCOMMERCE, PRESTASHOP, WARREN_API, UNTAPPED_API, BROWSER, UNKNOWN, UNREACHABLE }
+enum class Platform { SHOPIFY, WOOCOMMERCE, WC_STORE_API, OPENCART, BIGCOMMERCE, PRESTASHOP, WARREN_API, UNTAPPED_API, AETHERVAULT_API, CHUNKYS_VAULT, BROWSER, UNKNOWN, UNREACHABLE }
 
 val STORES: Map<String, String> = linkedMapOf(
     "A.I. Fest"              to "https://store.ai-fest.co.za",
@@ -61,15 +61,18 @@ val STORES: Map<String, String> = linkedMapOf(
     "Andres Side Hustle"     to "https://www.andressidehustle.co.za",
     "The Card Cache"         to "https://cardcache.co.za",
     "Knightly Gaming"        to "https://www.knightlygaming.co.za",
-    "The Hidden Realm"       to "https://www.thehiddenrealm.co.za",
+    // The Hidden Realm is in maintenance mode (Dec 2026) -- disabled until it's back. Its
+    // KNOWN_PLATFORMS entry is kept, so re-enabling is just uncommenting this line.
+    // "The Hidden Realm"       to "https://www.thehiddenrealm.co.za",
     "Wzard TCG"              to "https://wzrd.co.za",
     "Armchair Generals"      to "https://armchairgenerals.co.za",
     "Sword&Board"            to "https://swordandboard.co.za",
     "BigBang"                to "https://bigbangshop.co.za",
-    "GreedyGold"             to "https://greedygold.co.za",
+    "GreedyGold"             to "https://greedygold.com",
     "Magic and Monsters"     to "https://magicandmonsters.co.za",
     "The Cantina"            to "https://thecantina.co.za",
     "Untapped Potential TCG" to "https://untappedpotentialtcg.co.za",
+    "Chunky's Vault"         to "https://chunkysvault.co.za",
 )
 
 // Luckshack is Cloudflare-protected and we don't scrape its stock — it's surfaced only as a
@@ -92,6 +95,13 @@ val KNOWN_PLATFORMS: Map<String, Platform> = mapOf(
     // Untapped Potential TCG migrated off Shopify to a custom storefront backed by a Supabase
     // RPC search endpoint (verified 2026-08) — see network.searchUntappedPotential.
     "https://untappedpotentialtcg.co.za"     to Platform.UNTAPPED_API,
+    // GreedyGold relaunched (Dec 2026) off Shopify onto a custom storefront at greedygold.com
+    // backed by the Aethervault commerce API -- see network.searchAethervault. Search only: its
+    // cart lives in the tab's sessionStorage with no URL/endpoint to pre-fill it.
+    "https://greedygold.com"                 to Platform.AETHERVAULT_API,
+    // Chunky's Vault publishes its whole (Deckbox-synced) inventory as one static JSON file and
+    // takes orders over WhatsApp -- see network.searchChunkysVault. Search only, no cart.
+    "https://chunkysvault.co.za"             to Platform.CHUNKYS_VAULT,
     // Shopify stores (verified 2026-06)
     "http://d20battleground.co.za"           to Platform.SHOPIFY,
     "https://thetradeinn.co.za"              to Platform.SHOPIFY,
@@ -101,7 +111,6 @@ val KNOWN_PLATFORMS: Map<String, Platform> = mapOf(
     "https://armchairgenerals.co.za"         to Platform.SHOPIFY,
     "https://swordandboard.co.za"            to Platform.SHOPIFY,
     "https://bigbangshop.co.za"              to Platform.SHOPIFY,
-    "https://greedygold.co.za"               to Platform.SHOPIFY,
     "https://magicandmonsters.co.za"         to Platform.SHOPIFY,
     "https://thecantina.co.za"               to Platform.SHOPIFY,
     "http://www.underworldconnections.co.za" to Platform.SHOPIFY,

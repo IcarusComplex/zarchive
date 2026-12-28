@@ -427,6 +427,8 @@ suspend fun checkStore(
         Platform.PRESTASHOP   -> ::searchPrestaShop
         Platform.WARREN_API   -> ::searchWarrenApi
         Platform.UNTAPPED_API -> ::searchUntappedPotential
+        Platform.AETHERVAULT_API -> ::searchAethervault
+        Platform.CHUNKYS_VAULT -> ::searchChunkysVault
         else                  -> { _, _, _, _ -> emptyList() }
     }
 
@@ -542,8 +544,12 @@ suspend fun runSearch(
             continue
         // UNTAPPED_API's actual requests go to a shared Supabase host, not the store's own
         // domain — throttle that host directly rather than the (never-requested) store host.
-        val host = if (platform == Platform.UNTAPPED_API) UNTAPPED_SUPABASE_HOST
-                   else extractHost(baseUrl) ?: continue
+        // Same for AETHERVAULT_API (GreedyGold), whose searches all go to the Aethervault API host.
+        val host = when (platform) {
+            Platform.UNTAPPED_API -> UNTAPPED_SUPABASE_HOST
+            Platform.AETHERVAULT_API -> AETHERVAULT_API_HOST
+            else -> extractHost(baseUrl) ?: continue
+        }
         hostProfiles[host] = SizeScaledThrottle.profileFor(category, hasQuantities)
     }
     for ((host, profile) in hostProfiles) {

@@ -94,6 +94,23 @@ The originals also still exist in the top-level `resources/` dir (source of trut
   auto-focuses on launch. The **searched card names** are also resolved up front (keyed by the card
   name) so the summary / order-list / thumbnails **fall back** to the card's art (`images[card]`) when
   a messy listing title fails to resolve its own printing.
+- **Search-only platforms (no auto-cart):** two custom storefronts have no URL/endpoint to pre-fill a cart, so
+  they never get a cart button (the cart buttons are gated on an explicit platform list in `StoreOrderCard`):
+  - **GreedyGold → `Platform.AETHERVAULT_API`** (`searchAethervault`): relaunched Dec 2026 off Shopify onto
+    `greedygold.com` (the old `.co.za` 308-redirects). Searches go to the cross-origin Aethervault API (needs
+    `Origin`/`Referer` of the storefront); each item is one inventory line with a live `sellableQuantity`, price
+    in `amountMinor`, and the set code. Paged via `nextCursor`. Listing URL is `/products/{productId}`. Its cart is
+    held only in the tab's `sessionStorage` (`manavault.preview-cart.v1`), with no URL param or server add endpoint —
+    so no auto-cart. The throttle host is `AETHERVAULT_API_HOST`, not the store domain (same idea as Untapped's Supabase host).
+  - **Chunky's Vault → `Platform.CHUNKYS_VAULT`** (`searchChunkysVault`): no search endpoint at all — the page
+    downloads its whole inventory (`inventory-c.json`, column-wise, ~330 KB) and orders go over WhatsApp. We fetch it
+    once per 5 min (`ChunkysVaultInventory`, mutex-guarded) and match every card locally, so it weighs 0 in
+    `SearchClassifier`. Prices in the file are Deckbox **USD cents**; Rand = the page's own formula
+    (`ZAR_MULTIPLIER`, `FOREIGN_PRICE_FACTOR` for non-English except `FOREIGN_DISCOUNT_EXCLUDED_SETS`, `MIN_CARD_RAND`
+    floor), with the constants scraped from the homepage's inline script (Dec 2026 values as fallback). Stock subtracts
+    `/api/reserved` holds. Listing URL is `/?q=<name>&set=<set>` (the page applies both on load).
+- **A.I. Fest** (PrestaShop) put a Cloudflare managed challenge on `GET /search` (Dec 2026): every search 403s
+  with `cf-mitigated: challenge`, while the homepage and product pages stay open. Not resolved yet.
 - MTGGoldfish price comparison was **removed** — SA secondary-market prices don't track USD and we
   don't always match the exact printing.
 
@@ -109,8 +126,10 @@ The originals also still exist in the top-level `resources/` dir (source of trut
 | **Shopify** | `suggest.json` body HTML | `<b>Set:</b> Set Name (CODE)` bold-label format | Wzrd TCG style; parsed as fallback after table-row check; yields e.g. "Chronicles (CHR)" which `findCode` resolves via substring match |
 | **Shopify** | `/products/{handle}.js` options array | `options[n].name == "Set"` → `option{n}` on first variant | Some Shopify stores; variant setHint wins over body setHint |
 | **Shopify** | `suggest.json` product `tags` array | First tag matching `Set:<value>` prefix, value taken verbatim | Untapped Potential TCG; value is either a bare set name (`"Set:Lorwyn Eclipsed"`, resolved via `findCode`) or a `CODE-collectorNum` SKU (`"Set:TDM-358"`, resolved via `PAREN_SET_CODE_RE`); checked as fallback after body-HTML table/bold-label parsing comes up empty |
-| **WC Store API** | `short_description` + `sku` JSON fields | `short_description`: last `\|` segment if ≥ 2 pipes, or full text if ≤ 60 chars; otherwise `sku` field (e.g. `"RVR-347"`) which `PAREN_SET_CODE_RE` resolves to a set code | The Hidden Realm; SKU is the reliable fallback — `short_description` contains card mechanic text, not set info |
+| **WC Store API** | `short_description` + `sku` JSON fields | `short_description`: last `\|` segment if ≥ 2 pipes, or full text if ≤ 60 chars; otherwise `sku` field (e.g. `"RVR-347"`) which `PAREN_SET_CODE_RE` resolves to a set code | The Hidden Realm (**disabled** Dec 2026 — in maintenance mode; commented out of `STORES`, `KNOWN_PLATFORMS` entry kept); SKU is the reliable fallback — `short_description` contains card mechanic text, not set info |
 | **WooCommerce HTML** | Product page HTML (redirect case + list tiles) | `.woocommerce-product-details__short-description` last `\|` segment | Only if text contains ≥ 2 pipes; null otherwise |
+| **Aethervault API** | `api.aethervault.co.za/.../products` JSON items | `setCode` field (authoritative Scryfall code), also written into the title as `[CODE]` | GreedyGold (relaunched on greedygold.com, Dec 2026) |
+| **Chunky's Vault** | `inventory-c.json` `set` column (via its lookup table) | Full Scryfall-style set name, also written into the title as `[Set Name]` | Deckbox-synced inventory |
 | **Warren (headless)** | `product_name` field | Not needed — `product_name` is always `"Card Name - Set Name"` | `DASH_SUFFIX_RE` in `extractSetNameHint` handles it |
 | **CardCache (Shopify)** | Title text `[SET - #N]` | Set code extracted by `SET_CODE_RE` | No `setHint` needed; title format is sufficient |
 | **BigCommerce** | Search result HTML tiles | Nothing — product tiles have no set field | `setHint` always null for Battle Wizards |
