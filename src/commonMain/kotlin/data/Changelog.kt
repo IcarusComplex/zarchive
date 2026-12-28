@@ -73,6 +73,11 @@ val CHANGELOG: Map<String, List<String>> = mapOf(
         "Banned versions and excluded stores are remembered across restarts and new searches, and are listed in a new \"Not in orders\" tray at the top of the Order Lists tab -- tap any of them to undo it, or Clear all.",
         "A card that's only missing from your orders because of your own exclusions now says \"excluded from orders\" instead of looking like no store has it.",
     ),
+    "1.1.28" to listOf(
+        "New store: Chunky's Vault. Its cards show up in your searches and order lists. It takes orders over WhatsApp, so there's no cart button -- open the listing to order.",
+        "GreedyGold works again after moving to its new site (greedygold.com). It's search-only for now: the new site's cart can't be filled from outside, so add the cards yourself from each listing.",
+        "The Hidden Realm is paused while its site is in maintenance mode, and will come back once it's reopened.",
+    ),
 )
 
 /**
