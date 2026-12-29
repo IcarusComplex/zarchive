@@ -78,6 +78,9 @@ val CHANGELOG: Map<String, List<String>> = mapOf(
         "GreedyGold works again after moving to its new site (greedygold.com). It's search-only for now: the new site's cart can't be filled from outside, so add the cards yourself from each listing.",
         "The Hidden Realm is paused while its site is in maintenance mode, and will come back once it's reopened.",
     ),
+    "1.1.29" to listOf(
+        "A.I. Fest searches work again -- they had been failing for every card since the store added extra bot protection to its search page. Its cart button still works as before.",
+    ),
 )
 
 /**
