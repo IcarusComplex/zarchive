@@ -1,6 +1,7 @@
 package network
 
 import com.microsoft.playwright.Playwright
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -16,16 +17,22 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.net.http.WebSocket
 import java.nio.file.Files
+import java.time.Duration
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val POLL_MS = 500L
+private const val TRACE_TAG = "dracoti-login"
 
 /**
  * Lets the user sign in on Dracoti's real login page, in an ordinary Chrome/Edge window, and picks
@@ -44,31 +51,49 @@ object DracotiBrowserLogin {
         val profile = Files.createTempDirectory("zarchive-dracoti-").toFile()
         var process: Process? = null
         var devTools: DevTools? = null
+        // Trace lines never include cookie values.
+        var outcome = "cancelled"
         try {
+            val port = freePort()
             process = ProcessBuilder(
                 browser.path,
                 "--user-data-dir=${profile.path}",
-                "--remote-debugging-port=0",
+                // A real port number, not 0: with 0, Chrome reports the window to websites as
+                // automated (navigator.webdriver), though the user is the one driving it.
+                "--remote-debugging-port=$port",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--window-size=560,900",
                 "--app=${DracotiSession.ACCOUNT_URL}",
             ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
 
-            devTools = DevTools.connect(awaitEndpoint(profile))
+            traceLog(TRACE_TAG, "started ${browser.name}, devtools port $port")
+
+            devTools = DevTools.connect(awaitEndpoint(port))
+            traceLog(TRACE_TAG, "connected, waiting for sign-in")
             var windowSeen = false
             while (true) {
-                sessionCookie(devTools)?.let { return@withContext it }
+                sessionCookie(devTools)?.let {
+                    outcome = "session cookie received"
+                    return@withContext it
+                }
                 // Checked rather than relying on the process ending: on macOS the browser keeps
                 // running after its last window closes.
-                val windowOpen = hasWindow(devTools) ?: return@withContext null
-                if (windowSeen && !windowOpen) return@withContext null
+                val windowOpen = hasWindow(devTools)
+                if (windowOpen == null || (windowSeen && !windowOpen)) {
+                    outcome = if (windowOpen == null) "browser gone before sign-in" else "window closed before sign-in"
+                    return@withContext null
+                }
                 windowSeen = windowSeen || windowOpen
                 delay(POLL_MS)
             }
             @Suppress("UNREACHABLE_CODE") null
+        } catch (e: Exception) {
+            if (e !is CancellationException) outcome = "failed: ${e.javaClass.simpleName}: ${e.message}"
+            throw e
         } finally {
             withContext(NonCancellable) {
+                traceLog(TRACE_TAG, "finished: $outcome")
                 runCatching { devTools?.call("Browser.close") }
                 process?.let { p ->
                     if (!p.waitFor(5, TimeUnit.SECONDS)) {
@@ -100,15 +125,25 @@ object DracotiBrowserLogin {
             it.jsonObject["type"]?.jsonPrimitive?.contentOrNull == "page"
         }
 
-    /** With port 0 the browser picks a free port and writes it, then the socket path, to this file. */
-    private suspend fun awaitEndpoint(profile: File): URI {
-        val portFile = File(profile, "DevToolsActivePort")
+    private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+    /** Asks the browser for its DevTools socket address, retrying until it has started up. */
+    private suspend fun awaitEndpoint(port: Int): URI {
+        val http = HttpClient.newHttpClient()
+        val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/json/version"))
+            .timeout(Duration.ofSeconds(2)).build()
         return withTimeoutOrNull(30_000) {
             var endpoint: URI? = null
             while (endpoint == null) {
                 delay(100)
-                val lines = runCatching { portFile.readLines() }.getOrDefault(emptyList())
-                if (lines.size >= 2) endpoint = URI("ws://127.0.0.1:${lines[0].trim()}${lines[1].trim()}")
+                endpoint = try {
+                    val body = http.sendAsync(request, HttpResponse.BodyHandlers.ofString()).await().body()
+                    Json.parseToJsonElement(body).jsonObject["webSocketDebuggerUrl"]?.jsonPrimitive?.contentOrNull?.let(::URI)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null // Not listening yet.
+                }
             }
             endpoint
         } ?: error("The login window didn't open. Please try again.")

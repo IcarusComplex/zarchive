@@ -119,7 +119,8 @@ The originals also still exist in the top-level `resources/` dir (source of trut
   username/password; the user signs in on Dracoti's own page and we keep only the `wordpress_logged_in_*` cookie
   (`dracoti.sessionCookie` setting). Desktop: `DracotiBrowserLogin` runs a normal Chrome/Edge window on a throwaway profile and
   reads cookies over the browser-level DevTools socket (never attaches to the page; don't swap in Playwright, whose automated
-  browser Cloudflare blocks). Android: a WebView in `ui/DracotiDialogs.kt`.
+  browser Cloudflare blocks). Give it a real
+  `--remote-debugging-port`, never `0`: with `0` Chrome sets `navigator.webdriver` and the human check failed (Dec 2026). Android: a WebView in `ui/DracotiDialogs.kt`.
   - The cookie is a credential: only the dedicated client `runSearch` builds sends it, only to `shop.dracoti.co.za`, with
     **normal TLS checks** (the shared client trusts any certificate). `Cookie`/`Set-Cookie` are redacted from error details.
   - **Never stock-probe Dracoti**: the WooCommerce probe adds to the cart, which signed in is the user's real one.
