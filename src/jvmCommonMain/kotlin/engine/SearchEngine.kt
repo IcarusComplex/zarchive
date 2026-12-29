@@ -227,12 +227,19 @@ private val permissiveSslContext: SSLContext = SSLContext.getInstance("TLS").app
     init(null, arrayOf<TrustManager>(permissiveTrustManager), SecureRandom())
 }
 
-fun buildHttpClient(rateLimiter: PerHostRateLimiter): HttpClient {
+/**
+ * [dracotiCookie] builds the client used for Dracoti while signed in: it sends that session cookie
+ * to Dracoti only, and keeps normal certificate checks (the permissive trust manager above is fine
+ * for public stock pages, but would hand a login session to anyone intercepting the connection).
+ */
+fun buildHttpClient(rateLimiter: PerHostRateLimiter, dracotiCookie: String? = null): HttpClient {
     val client = HttpClient(OkHttp) {
         engine {
             config {
-                sslSocketFactory(permissiveSslContext.socketFactory, permissiveTrustManager)
-                hostnameVerifier { _, _ -> true }
+                if (dracotiCookie == null) {
+                    sslSocketFactory(permissiveSslContext.socketFactory, permissiveTrustManager)
+                    hostnameVerifier { _, _ -> true }
+                }
             }
         }
         install(HttpRedirect) { checkHttpMethod = false }
@@ -284,6 +291,14 @@ fun buildHttpClient(rateLimiter: PerHostRateLimiter): HttpClient {
     client.plugin(HttpSend).intercept { request ->
         val host = request.url.host
         val isCartMutation = request.attributes.getOrNull(CART_MUTATION_ATTR) == true
+        if (dracotiCookie != null) {
+            // Runs per redirect hop, and a redirect copies the previous hop's headers -- so clear
+            // first, then re-add only for Dracoti itself over HTTPS.
+            request.headers.remove(HttpHeaders.Cookie)
+            if (host == DracotiSession.HOST && request.url.protocol == URLProtocol.HTTPS) {
+                request.headers.append(HttpHeaders.Cookie, dracotiCookie)
+            }
+        }
         rateLimiter.withThrottle(host, isCartMutation) { execute(request) }
     }
     return client
@@ -558,6 +573,9 @@ suspend fun runSearch(
 
     val rateLimiter = PerHostRateLimiter(hostProfiles)
     val client = buildHttpClient(rateLimiter)
+    val dracotiClient = if (DracotiSession.BASE_URL in stores.values) {
+        DracotiSession.cookie()?.let { buildHttpClient(rateLimiter, dracotiCookie = it) }
+    } else null
 
     val hasBrowserStores = stores.values.any { KNOWN_PLATFORMS[it] == Platform.BROWSER }
     val localBrowserSearcher = if (hasBrowserStores && sharedBrowserSearcher == null) {
@@ -580,7 +598,8 @@ suspend fun runSearch(
                         delay(index * stagger.stepMs + stagger.jitterMs.random())
                     }
                     checkStore(
-                        client, name, base, cards, effectiveBrowserSearcher,
+                        dracotiClient?.takeIf { base == DracotiSession.BASE_URL } ?: client,
+                        name, base, cards, effectiveBrowserSearcher,
                         onProgress, onResults, onStoreComplete,
                         onCfBlocked = { onStoreCfBlocked?.invoke(name) },
                         cardQuantities = cardQuantities,
@@ -590,6 +609,7 @@ suspend fun runSearch(
         }
     } finally {
         client.close()
+        dracotiClient?.close()
         localBrowserSearcher?.close()
     }
 }

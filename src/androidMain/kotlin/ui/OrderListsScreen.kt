@@ -142,6 +142,7 @@ fun OrderListsScreen(vm: SearchViewModel, onOpenUrl: (String) -> Unit, onImageTa
     val activeTotal = plan.storeOrders.sumOf { so -> so.lines.filter { isLineActive(it) }.sumOf { (it.listing.priceZar ?: 0.0) * it.qty } }
 
     Column(Modifier.fillMaxSize()) {
+        DracotiOrderWarning(vm)
         // FlowRow, not Row: three chips don't fit across a phone, and the third would otherwise be
         // pushed off the edge rather than wrapping.
         FlowRow(

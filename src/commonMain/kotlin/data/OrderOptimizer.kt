@@ -29,6 +29,11 @@ enum class ShortfallReason {
     PINNED_UNAVAILABLE,
     /** At least one store errored/timed out for this card, so "unavailable" may just be missing data. */
     INCOMPLETE,
+    /**
+     * Some store has it in stock but shows no price, so no plan can include it -- in practice
+     * Dracoti, which hides prices until the user signs in (see `network.DracotiSession`).
+     */
+    NO_PRICE,
     /** Listings were found, but every one of them is out of stock. */
     OUT_OF_STOCK,
     /** No store returned a listing for this card at all. */
@@ -68,6 +73,7 @@ fun shortfallReasonLabel(shortfall: OrderShortfall): String? {
         ShortfallReason.PARTIAL -> "${shortfall.found} of ${shortfall.needed} found"
         ShortfallReason.PINNED_UNAVAILABLE -> "pinned listing unavailable"
         ShortfallReason.INCOMPLETE -> if (shortfall.listingsSeen > 0) "out of stock, $didntAnswer" else didntAnswer
+        ShortfallReason.NO_PRICE -> "in stock, but no price shown"
         ShortfallReason.OUT_OF_STOCK -> "out of stock"
         ShortfallReason.NOT_STOCKED -> null
         ShortfallReason.EXCLUDED -> "excluded from orders"
@@ -103,14 +109,19 @@ data class OrderPlan(
 // Cheapest first; null prices (Unknown) sort last.
 private val byPrice = compareBy<SearchResult>({ it.priceZar == null }, { it.priceZar ?: Double.MAX_VALUE })
 
-// A listing is orderable only if it's a real, in-stock product row at a named store.
+/** In stock, but the store shows no price (N/A) -- so it can't be costed into any plan. */
+fun SearchResult.isInStockWithoutPrice(): Boolean =
+    title != null && available != false && store.isNotBlank() && priceZar == null
+
+// A listing is orderable only if it's a real, in-stock, *priced* product row at a named store.
+// An unpriced one would otherwise add R0 to the plan's total and look free to balancedPlan.
 // Placeholder rows (e.g. Luckshack's "Click to search…" — store is blank, no price, no
 // stock state) are NOT shops we can build an order from, so they're excluded entirely.
 private fun List<SearchResult>.inStockOnly() =
-    filter { it.title != null && it.available != false && it.store.isNotBlank() }
+    filter { it.title != null && it.available != false && it.store.isNotBlank() && it.priceZar != null }
 
 /**
- * Cards from [cards] with no in-stock listing anywhere in [results] — same "unavailable"
+ * Cards from [cards] with no priced in-stock listing anywhere in [results] — same "unavailable"
  * definition used by [cheapestPlan]/[fewestStoresPlan]'s `uncoveredCards`. Lets callers (e.g.
  * "refresh only unavailable cards") ask the question without building a full [OrderPlan].
  * Deliberately quantity-agnostic — "any stock at all," not "enough stock" — a different,
@@ -125,7 +136,7 @@ fun unavailableCards(cards: List<String>, results: List<SearchResult>, includePa
 }
 
 /** What the raw result rows say about one card, beyond what survives [inStockOnly]. */
-private class CardEvidence(val listingsSeen: Int, val erroredStores: Int)
+private class CardEvidence(val listingsSeen: Int, val erroredStores: Int, val unpricedInStock: Boolean)
 
 // Counted from the *raw* results (not inStockOnly's), because the interesting cases are exactly
 // the rows the plan throws away: out-of-stock listings, and title-less rows left behind by a store
@@ -137,6 +148,7 @@ private fun cardEvidence(results: List<SearchResult>): Map<String, CardEvidence>
             listingsSeen = rows.count { it.title != null },
             erroredStores = rows.filter { it.title == null && it.note != NOTE_NOT_STOCKED }
                 .mapTo(mutableSetOf()) { it.store }.size,
+            unpricedInStock = rows.any { it.isInStockWithoutPrice() },
         )
     }
 
@@ -222,6 +234,7 @@ private fun shortfallOf(
             // re-run the search instead would send them after a problem that isn't there.
             excludedAway -> ShortfallReason.EXCLUDED
             pinUnhonoured -> ShortfallReason.PINNED_UNAVAILABLE
+            evidence?.unpricedInStock == true -> ShortfallReason.NO_PRICE
             errored > 0 -> ShortfallReason.INCOMPLETE
             seen > 0 -> ShortfallReason.OUT_OF_STOCK
             else -> ShortfallReason.NOT_STOCKED

@@ -112,7 +112,7 @@ fun UpdateStatusFooter(state: UpdateCheckState, error: String? = null) {
 }
 
 @Composable
-private fun DialogSurface(content: @Composable () -> Unit) {
+internal fun DialogSurface(content: @Composable () -> Unit) {
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = SurfaceContainerLow,

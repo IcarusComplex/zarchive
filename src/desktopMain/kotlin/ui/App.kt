@@ -256,6 +256,11 @@ fun WindowScope.App(
                     onDismiss  = { vm.dismissGovernanceExplainer() },
                 )
             }
+            when (vm.dracotiDialog) {
+                DracotiDialog.PROMPT -> DracotiPromptDialog(vm)
+                DracotiDialog.SIGN_IN -> DracotiSignInDialog(vm)
+                DracotiDialog.NONE -> {}
+            }
             if (vm.showAddToSearchDialog) {
                 AddToSearchDialog(
                     newCount         = vm.pendingAddCount,
@@ -1560,6 +1565,16 @@ private fun SettingsMenu(vm: SearchViewModel) {
                             )
                         }
                         HorizontalDivider(color = OutlineVariant.copy(alpha = 0.4f), modifier = Modifier.padding(vertical = 4.dp))
+                        SettingsActionItem(
+                            label = if (vm.dracotiSignedIn) "Sign out of Dracoti" else "Sign in to Dracoti",
+                            sublabel = if (vm.dracotiSignedIn) "Signed in, prices included" else "Needed to see Dracoti's prices",
+                            icon = Icons.Default.Storefront,
+                            onClick = {
+                                if (vm.dracotiSignedIn) vm.signOutOfDracoti() else vm.showDracotiSignIn()
+                                expanded = false
+                            },
+                        )
+                        HorizontalDivider(color = OutlineVariant.copy(alpha = 0.4f), modifier = Modifier.padding(vertical = 4.dp))
                         val ownedCount by vm.ownedCardNames.collectAsState()
                         SettingsActionItem(
                             label = "Collection Import",
@@ -1971,6 +1986,149 @@ private fun GovernanceExplainerDialog(
                     ) { Text("Search", fontSize = 12.sp) }
                 }
             }
+        }
+    }
+}
+
+/** A "?" whose explanation shows on hover -- for buttons too short to explain themselves. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HelpTip(text: String) {
+    TooltipArea(
+        tooltip = {
+            Surface(
+                color = SurfaceContainerHighest,
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, OutlineVariant),
+            ) {
+                Text(text, fontSize = 11.sp, lineHeight = 15.sp, color = OnSurface,
+                    modifier = Modifier.widthIn(max = 260.dp).padding(horizontal = 8.dp, vertical = 5.dp))
+            }
+        },
+        delayMillis = 150,
+    ) {
+        Icon(Icons.Default.HelpOutline, contentDescription = text, tint = OnSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun DracotiButton(label: String, help: String, primary: Boolean = false, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (primary) {
+            Button(
+                onClick = onClick,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(4.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = OnPrimary),
+            ) { Text(label, fontSize = 12.sp) }
+        } else {
+            OutlinedButton(
+                onClick = onClick,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, OutlineVariant),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = OnSurfaceVariant),
+            ) { Text(label, fontSize = 12.sp) }
+        }
+        HelpTip(help)
+    }
+}
+
+@Composable
+private fun DracotiDialogFrame(title: String, content: @Composable ColumnScope.() -> Unit) {
+    ModalScrim {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = SurfaceContainerLow,
+            border = BorderStroke(1.dp, OutlineVariant),
+            modifier = Modifier.width(420.dp),
+        ) {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Primary)
+                content()
+            }
+        }
+    }
+}
+
+// Shown before a search that includes Dracoti while signed out (see SearchViewModel.withDracotiPrompt).
+@Composable
+private fun DracotiPromptDialog(vm: SearchViewModel) {
+    DracotiDialogFrame(if (vm.dracotiSessionExpired) DracotiText.PROMPT_TITLE_EXPIRED else DracotiText.PROMPT_TITLE) {
+        Text(DracotiText.PROMPT_BODY, fontSize = 13.sp, color = OnSurface)
+        Text(DracotiText.PROMPT_QUESTION, fontSize = 13.sp, color = OnSurface)
+        Spacer(Modifier.height(2.dp))
+        DracotiButton(DracotiText.SIGN_IN, DracotiText.SIGN_IN_HELP, primary = true) { vm.showDracotiSignIn() }
+        DracotiButton(DracotiText.NOT_NOW, DracotiText.NOT_NOW_HELP) { vm.skipDracotiSignIn() }
+        DracotiButton(DracotiText.REMOVE, DracotiText.REMOVE_HELP) { vm.removeDracoti() }
+        DracotiButton(DracotiText.DONT_ASK, DracotiText.DONT_ASK_HELP) { vm.suppressDracotiSignIn() }
+    }
+}
+
+@Composable
+private fun DracotiSignInDialog(vm: SearchViewModel) {
+    // Tied to the dialog: "Back" (or closing it any other way) cancels this, which closes the window.
+    if (vm.dracotiLoginOpen) {
+        LaunchedEffect(Unit) {
+            try {
+                val cookie = network.DracotiBrowserLogin.awaitSessionCookie()
+                if (cookie != null) vm.onDracotiLoginSucceeded(cookie.first, cookie.second)
+                else vm.onDracotiLoginFailed(DracotiText.WINDOW_CLOSED)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                vm.onDracotiLoginFailed(e.message ?: "Couldn't open the login page.")
+            }
+        }
+    }
+    DracotiDialogFrame(DracotiText.SIGN_IN_TITLE) {
+        Text(DracotiText.SIGN_IN_BODY, fontSize = 13.sp, color = OnSurface)
+        Text(DracotiText.SIGN_IN_TIP, fontSize = 12.sp, color = OnSurfaceVariant)
+        vm.dracotiLoginError?.let { Text(it, fontSize = 12.sp, color = ErrorColor) }
+        Spacer(Modifier.height(2.dp))
+        if (vm.dracotiLoginOpen) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularProgressIndicator(Modifier.size(14.dp), color = Primary, strokeWidth = 1.5.dp)
+                Text(DracotiText.WAITING, fontSize = 12.sp, color = OnSurfaceVariant)
+            }
+        } else {
+            DracotiButton(DracotiText.OPEN_LOGIN, DracotiText.OPEN_LOGIN_HELP, primary = true) { vm.openDracotiLogin() }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(DracotiText.NO_ACCOUNT, fontSize = 12.sp, color = OnSurfaceVariant)
+            Text(DracotiText.CREATE_ACCOUNT, fontSize = 12.sp, color = Primary, textDecoration = TextDecoration.Underline,
+                modifier = Modifier.clickable { vm.createDracotiAccount() })
+            HelpTip(DracotiText.CREATE_ACCOUNT_HELP)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { vm.leaveDracotiSignIn() }) {
+                Text(DracotiText.BACK, fontSize = 12.sp, color = OnSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Says why Dracoti is missing from the plans when its prices were hidden; nothing otherwise. */
+@Composable
+private fun DracotiOrderWarning(vm: SearchViewModel) {
+    val hidden by remember { derivedStateOf { vm.dracotiListingsWithoutPrice } }
+    if (hidden == 0) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .padding(bottom = 10.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(Primary.copy(alpha = 0.08f))
+            .border(1.dp, Primary.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Icon(Icons.Default.Warning, null, tint = Primary, modifier = Modifier.size(16.dp))
+        Text(DracotiText.orderWarning(hidden, vm.dracotiSignedIn), fontSize = 12.sp, color = OnSurface, modifier = Modifier.weight(1f))
+        if (!vm.dracotiSignedIn) {
+            Text(DracotiText.SIGN_IN, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Primary,
+                modifier = Modifier.clickable { vm.showDracotiSignIn() })
         }
     }
 }
@@ -4501,6 +4659,7 @@ private fun OrderListsPane(vm: SearchViewModel) {
     val activeTotal  = plan.storeOrders.sumOf { so -> so.lines.filter { isLineActive(it) }.sumOf { (it.listing.priceZar ?: 0.0) * it.qty } }
 
     Column(Modifier.fillMaxSize()) {
+        DracotiOrderWarning(vm)
         // Strategy switcher
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             OrderStrategy.entries.forEach { s ->

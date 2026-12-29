@@ -114,6 +114,17 @@ The originals also still exist in the top-level `resources/` dir (source of trut
   **POSTs** the search form (`controller=search&search_query=…`) to `/search`, which the same controller answers with
   the identical results page; product pages (cart-ID lookup) and the cart flow are unchanged. Approved by the user.
   If they extend the challenge to POST, the store needs the Luckshack treatment (link-only) or a real-browser path.
+- **Dracoti sign-in (`network/DracotiSession.kt`):** since Dec 2026 Dracoti shows signed-out visitors "Log in to view
+  pricing" instead of prices. The login form has Cloudflare Turnstile and the server enforces it, so the app **can't** post a
+  username/password; the user signs in on Dracoti's own page and we keep only the `wordpress_logged_in_*` cookie
+  (`dracoti.sessionCookie` setting). Desktop: `DracotiBrowserLogin` runs a normal Chrome/Edge window on a throwaway profile and
+  reads cookies over the browser-level DevTools socket (never attaches to the page; don't swap in Playwright, whose automated
+  browser Cloudflare blocks). Android: a WebView in `ui/DracotiDialogs.kt`.
+  - The cookie is a credential: only the dedicated client `runSearch` builds sends it, only to `shop.dracoti.co.za`, with
+    **normal TLS checks** (the shared client trusts any certificate). `Cookie`/`Set-Cookie` are redacted from error details.
+  - **Never stock-probe Dracoti**: the WooCommerce probe adds to the cart, which signed in is the user's real one.
+  - `SearchViewModel.withDracotiPrompt` gates every search entry point; a rejected or expired session prompts again.
+    `isDracotiPriceGated` must look in the whole tile, as the nested link gets parsed out of `.price`.
 - MTGGoldfish price comparison was **removed** — SA secondary-market prices don't track USD and we
   don't always match the exact printing.
 
@@ -288,6 +299,8 @@ These were the hard-won fixes — keep them:
   card nobody stocks (this cost a long debug session — Sept 2026). `OrderShortfall` now carries
   `reason` + the evidence behind it (`erroredStores`, `listingsSeen`), computed from the **raw**
   results (the rows `inStockOnly()` discards are exactly the interesting ones):
+    - `NO_PRICE` — in stock, but only at a store showing no price (Dracoti signed out). Unpriced listings are never
+      orderable (`inStockOnly`): they'd add R0 to totals and look free to `balancedPlan`. `DracotiOrderWarning` tops the pane.
     - `EXCLUDED` — in-stock supply existed but the user's own order-plan exclusions removed it.
       Ranked above the others: it's the whole explanation, and one the user can undo instantly.
     - `PINNED_UNAVAILABLE` — pins are set and none of their URLs is among the card's in-stock rows

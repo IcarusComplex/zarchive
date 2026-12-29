@@ -92,13 +92,24 @@ class OrderOptimizerTest {
         assertEquals("StoreB", plan.storeOrders[0].store)
     }
 
-    @Test fun `cheapest null price sorts last`() {
+    // Dracoti hides prices from signed-out visitors: those rows are in stock but N/A.
+    @Test fun `no plan uses a listing without a price`() {
+        val cards = listOf("Bolt", "Spear")
         val results = listOf(
-            result("Bolt", "StoreA", null),
+            result("Bolt", "Dracoti", null),
             result("Bolt", "StoreB", 10.0),
+            result("Spear", "Dracoti", null),
         )
-        val plan = cheapestPlan(listOf("Bolt"), results)
-        assertEquals("StoreB", plan.storeOrders[0].store)
+        for (plan in listOf(cheapestPlan(cards, results), fewestStoresPlan(cards, results), balancedPlan(cards, results))) {
+            assertEquals(listOf("StoreB"), plan.storeOrders.map { it.store })
+            assertEquals(ShortfallReason.NO_PRICE, plan.uncoveredCards.single { it.card == "Spear" }.reason)
+        }
+        assertEquals(listOf("Spear"), unavailableCards(cards, results))
+    }
+
+    @Test fun `a sold-out listing without a price is just out of stock`() {
+        val plan = cheapestPlan(listOf("Bolt"), listOf(result("Bolt", "Dracoti", null).copy(available = false)))
+        assertEquals(ShortfallReason.OUT_OF_STOCK, plan.uncoveredCards.single().reason)
     }
 
     // ── fewestStoresPlan ──────────────────────────────────────────────────────

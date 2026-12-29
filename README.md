@@ -134,6 +134,7 @@ Each line shows how many copies to buy from that store (**×2**) alongside that 
 - **(1 store didn't answer)** — that store timed out or rate-limited us, so its stock is genuinely unknown. Re-run the search before treating the card as unavailable.
 - **(pinned listing unavailable)** — you picked specific versions for that card ("Use this version" on a results row) and none of them is in stock right now. Tick **Top up pinned shortfalls elsewhere** to let the plan buy the rest from other stores.
 - **(2 of 4 found)** — the plan already includes a partial buy; it just couldn't reach the quantity you asked for.
+- **(in stock, but no price shown)** — a store has it but doesn't show a price, so it can't go into a plan. In practice this is [Dracoti while you're not signed in](#dracoti-sign-in).
 - **(excluded from orders)** — stock exists, but you excluded the store selling it or every remaining version of it. Undo it from the **Not in orders** tray (see below).
 - No reason shown — no store returned that card at all.
 
@@ -252,9 +253,25 @@ Settings are available in the left panel and the gear menu in the title bar. All
 | **Early Access** | Opt in to pre-release builds. These may have new features or experimental fixes not yet in a stable release. |
 | **Check for updates** | Manually trigger an update check. Shows the current version. |
 | **Connect Google Drive** / **Sync now** / **Disconnect Google Drive** | Manage cross-device sync — see [Sync across devices](#sync-across-devices-google-drive) above. |
+| **Sign in to Dracoti** / **Sign out of Dracoti** | Needed to see Dracoti's prices — see [Dracoti sign-in](#dracoti-sign-in) below. |
 | **Collection Import** | Import your ManaBox collection — see [Collection Import](#collection-import) above. |
 | **Report a bug** | Opens a GitHub issue in your browser with the `bug` label pre-applied. |
 | **Support ZArchive** | Opens the Ko-fi support page. |
+
+### Dracoti sign-in
+
+Dracoti only shows prices to signed-in customers. Until you sign in, its listings still appear in your results, but with **N/A** as the price, and they're left out of the Order Lists. A warning at the top of that tab says so.
+
+When you search with Dracoti active and aren't signed in, ZArchive asks what to do (hover, or tap on Android, the **?** next to each button for details):
+
+- **Sign in** — opens Dracoti's own login page. ZArchive picks up your session once you're in and runs the search. On desktop this needs Chrome or Edge; on Android it opens inside the app. No account yet? **Create one** takes you to Dracoti's sign-up page.
+- **Not now** — searches without Dracoti's prices and asks again next time.
+- **Remove Dracoti** — turns Dracoti off for this and all later searches. Turn it back on under **Search Options → Stores**.
+- **Don't show again** — searches without Dracoti's prices and stops asking.
+
+ZArchive never sees your password. It keeps only the sign-in session, on that device, and sends it only to Dracoti. Sessions expire, and ZArchive asks you to sign in again when yours does; ticking **Remember me** on Dracoti's page makes it last longer. You can sign in or out any time from the gear menu.
+
+ZArchive doesn't check how many copies Dracoti has, because that check works by adding cards to a cart, and once you're signed in that would be your real one. Plans therefore count each Dracoti listing as one copy.
 
 ### Luckshack links
 

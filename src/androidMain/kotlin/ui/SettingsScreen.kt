@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -136,6 +137,20 @@ fun SettingsMenu(vm: SearchViewModel, onOpenUrl: (String) -> Unit) {
                     onClick = { vm.disconnectGoogleDrive(); expanded = false },
                 )
             }
+            HorizontalDivider(color = OutlineVariant.copy(alpha = 0.4f))
+            DropdownMenuItem(
+                text = {
+                    SettingsItemContent(
+                        label = if (vm.dracotiSignedIn) "Sign out of Dracoti" else "Sign in to Dracoti",
+                        sublabel = if (vm.dracotiSignedIn) "Signed in, prices included" else "Needed to see Dracoti's prices",
+                        icon = Icons.Default.Storefront,
+                    )
+                },
+                onClick = {
+                    if (vm.dracotiSignedIn) vm.signOutOfDracoti() else vm.showDracotiSignIn()
+                    expanded = false
+                },
+            )
             HorizontalDivider(color = OutlineVariant.copy(alpha = 0.4f))
             val ownedCount by vm.ownedCardNames.collectAsState()
             DropdownMenuItem(

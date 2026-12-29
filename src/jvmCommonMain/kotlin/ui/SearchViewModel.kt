@@ -9,6 +9,7 @@ import data.SearchResult
 import data.SearchResultRepo
 import data.STORES
 import data.SettingsStore
+import data.isInStockWithoutPrice
 import data.luckshackSearchUrl
 import engine.runSearch
 import java.io.File
@@ -22,6 +23,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import network.BrowserBackedSearcher
 import network.CardImageService
+import network.DracotiSession
 import network.UpdateInfo
 import network.UpdateCheckResult
 import network.checkForUpdate
@@ -31,6 +33,8 @@ enum class StoreStatus { PENDING, CHECKING, DONE }
 enum class UpdateCheckState { IDLE, CHECKING, UP_TO_DATE, UPDATE_FOUND, CHECK_FAILED }
 enum class SyncStatus { DISCONNECTED, IDLE, SYNCING, SYNCED, ERROR }
 enum class CollectionImportStatus { IDLE, IMPORTING, ERROR }
+/** PROMPT explains why Dracoti has no prices; SIGN_IN is the follow-up that opens its login page. */
+enum class DracotiDialog { NONE, PROMPT, SIGN_IN }
 enum class ImportExportStatus { IDLE, WORKING, ERROR }
 
 private const val SYNC_MIN_INTERVAL_MS = 5 * 60 * 1000L
@@ -94,6 +98,24 @@ class SearchViewModel(
     var suppressGovernanceExplainer: Boolean
         get() = suppressGovernanceExplainerState
         set(value) { suppressGovernanceExplainerState = value; SettingsStore.setSettingBoolean("suppressGovernanceExplainer", value) }
+
+    // Dracoti sign-in: a search that includes Dracoti without a session is held back while the
+    // user picks how to handle its hidden prices (see withDracotiPrompt).
+    var dracotiDialog by mutableStateOf(DracotiDialog.NONE)
+        private set
+    var dracotiSignedIn by mutableStateOf(DracotiSession.isSignedIn)
+        private set
+    var dracotiSessionExpired by mutableStateOf(DracotiSession.hasExpired)
+        private set
+    /** True while Dracoti's login page is open; the UI layer shows it and reports back. */
+    var dracotiLoginOpen by mutableStateOf(false)
+        private set
+    var dracotiLoginError by mutableStateOf<String?>(null)
+        private set
+    private var pendingDracotiAction: (() -> Unit)? = null
+    private var suppressDracotiPrompt: Boolean
+        get() = SettingsStore.getSettingBoolean("suppressDracotiPrompt", false)
+        set(value) { SettingsStore.setSettingBoolean("suppressDracotiPrompt", value) }
 
     // Search summary modal: shown when a search completes.
     var showSearchSummary by mutableStateOf(false)
@@ -1382,7 +1404,91 @@ class SearchViewModel(
         val cards = parseCardList(query, ignoreBasicLands)
         if (cards.isEmpty()) return
         val quantities = parseCardQuantities(query, ignoreBasicLands)
-        gatedSearch(cards, quantities) { executeSearch() }
+        withDracotiPrompt { gatedSearch(cards, quantities) { executeSearch() } }
+    }
+
+    /** Dracoti listings in the current results that no order plan can use, because it hid the price. */
+    val dracotiListingsWithoutPrice: Int
+        get() = results.count { it.store == DracotiSession.STORE && it.isInStockWithoutPrice() }
+
+    private fun refreshDracotiState() {
+        dracotiSignedIn = DracotiSession.isSignedIn
+        dracotiSessionExpired = DracotiSession.hasExpired
+    }
+
+    // Runs [action] straight away unless Dracoti is an active store with no session, in which case
+    // it waits for the user's choice. Every choice in the prompt ends up running it.
+    internal fun withDracotiPrompt(action: () -> Unit) {
+        refreshDracotiState()
+        if (DracotiSession.STORE !in enabledStores || dracotiSignedIn || suppressDracotiPrompt) {
+            action()
+            return
+        }
+        pendingDracotiAction = action
+        dracotiDialog = DracotiDialog.PROMPT
+    }
+
+    private fun closeDracotiDialogAndSearch() {
+        dracotiDialog = DracotiDialog.NONE
+        dracotiLoginOpen = false
+        dracotiLoginError = null
+        val action = pendingDracotiAction
+        pendingDracotiAction = null
+        action?.invoke()
+    }
+
+    /** "Not now": search without prices, ask again next time. */
+    fun skipDracotiSignIn() = closeDracotiDialogAndSearch()
+
+    /** "Remove Dracoti": same as unticking it in Search Options, then search. */
+    fun removeDracoti() {
+        setStoreEnabled(DracotiSession.STORE, false)
+        closeDracotiDialogAndSearch()
+    }
+
+    /** "Don't show again": keep Dracoti without prices and stop asking. */
+    fun suppressDracotiSignIn() {
+        suppressDracotiPrompt = true
+        closeDracotiDialogAndSearch()
+    }
+
+    /** Opens the sign-in dialog, either from the prompt or directly from Settings. */
+    fun showDracotiSignIn() {
+        dracotiLoginError = null
+        dracotiDialog = DracotiDialog.SIGN_IN
+    }
+
+    /** "Back": returns to the prompt if a search is waiting on it, otherwise just closes. */
+    fun leaveDracotiSignIn() {
+        dracotiLoginOpen = false
+        dracotiLoginError = null
+        dracotiDialog = if (pendingDracotiAction != null) DracotiDialog.PROMPT else DracotiDialog.NONE
+    }
+
+    fun openDracotiLogin() {
+        dracotiLoginError = null
+        dracotiLoginOpen = true
+    }
+
+    fun createDracotiAccount() = platformActions.openUrl(DracotiSession.ACCOUNT_URL)
+
+    fun onDracotiLoginSucceeded(cookieName: String, cookieValue: String) {
+        DracotiSession.save(cookieName, cookieValue)
+        // Signing in shows the user wants Dracoti's prices, so an earlier "Don't show again" no
+        // longer applies: they should be told when this session runs out.
+        suppressDracotiPrompt = false
+        refreshDracotiState()
+        closeDracotiDialogAndSearch()
+    }
+
+    fun onDracotiLoginFailed(message: String) {
+        dracotiLoginOpen = false
+        dracotiLoginError = message
+    }
+
+    fun signOutOfDracoti() {
+        DracotiSession.signOut()
+        refreshDracotiState()
     }
 
     // Classifies the pending search and, for MEDIUM/LARGE, defers to the governance explainer
@@ -1540,6 +1646,7 @@ class SearchViewModel(
                 imageService.close()
             }
             isSearching = false
+            refreshDracotiState()
             statusText = "Done — ${results.count { it.title != null }} listings found"
             showSearchSummary = searchedCards.size > 5
         }
@@ -1627,12 +1734,12 @@ class SearchViewModel(
 
     fun confirmAddToSearch() {
         showAddToSearchDialog = false
-        searchAdditional(pendingAddCards)
+        withDracotiPrompt { searchAdditional(pendingAddCards) }
     }
 
     fun confirmAddNewAndRefreshUnavailable() {
         showAddToSearchDialog = false
-        refreshUnavailable(pendingUnavailableCards, pendingAddCards)
+        withDracotiPrompt { refreshUnavailable(pendingUnavailableCards, pendingAddCards) }
     }
 
     fun declineAddToSearch() {
@@ -1642,7 +1749,10 @@ class SearchViewModel(
 
     fun dismissAllAlreadySearched() { showAllAlreadySearchedDialog = false }
     fun confirmResearchAll() { showAllAlreadySearchedDialog = false; search() }
-    fun confirmRefreshUnavailable() { showAllAlreadySearchedDialog = false; refreshUnavailable(alreadySearchedUnavailableCards) }
+    fun confirmRefreshUnavailable() {
+        showAllAlreadySearchedDialog = false
+        withDracotiPrompt { refreshUnavailable(alreadySearchedUnavailableCards) }
+    }
     fun dismissSearchSummary() { showSearchSummary = false }
 
     private fun searchAdditional(newCards: List<String>) {

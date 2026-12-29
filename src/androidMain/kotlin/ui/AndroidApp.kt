@@ -537,6 +537,11 @@ fun AndroidApp(
                 onDismiss = { vm.dismissGovernanceExplainer() },
             )
         }
+        when (vm.dracotiDialog) {
+            DracotiDialog.PROMPT -> DracotiPromptDialog(vm)
+            DracotiDialog.SIGN_IN -> DracotiSignInDialog(vm)
+            DracotiDialog.NONE -> {}
+        }
         if (vm.showAddToSearchDialog) {
             AddToSearchDialog(
                 newCount = vm.pendingAddCount,

@@ -66,12 +66,18 @@ private suspend fun captureResponseDetail(response: HttpResponse, maxBodyChars: 
     else body
     return buildString {
         appendLine("HTTP ${response.status.value} ${response.status.description}")
-        response.headers.forEach { key, values -> values.forEach { v -> appendLine("$key: $v") } }
+        response.headers.forEach { key, values -> values.forEach { v -> appendLine("$key: ${redactCookie(key, v)}") } }
         appendLine()
         appendLine("--- Body ---")
         appendLine(shownBody)
     }
 }
+
+// These details end up in debug dumps and in the Diagnostics log users paste into GitHub issues, so
+// a session cookie (see DracotiSession) must never appear in them.
+private fun redactCookie(header: String, value: String): String =
+    if (header.equals(HttpHeaders.Cookie, ignoreCase = true) || header.equals(HttpHeaders.SetCookie, ignoreCase = true))
+        "[redacted]" else value
 
 private suspend fun dumpResponse(label: String, response: HttpResponse) {
     runCatching {
@@ -83,7 +89,7 @@ private suspend fun dumpResponse(label: String, response: HttpResponse) {
             appendLine("=== REQUEST ===")
             appendLine("${req.method.value} ${req.url}")
             appendLine()
-            req.headers.forEach { key, values -> values.forEach { v -> appendLine("$key: $v") } }
+            req.headers.forEach { key, values -> values.forEach { v -> appendLine("$key: ${redactCookie(key, v)}") } }
             appendLine()
             appendLine("=== RESPONSE ===")
             append(captureResponseDetail(response, maxBodyChars = Int.MAX_VALUE))
@@ -475,6 +481,14 @@ private suspend fun probeWooCommerceStock(client: HttpClient, base: String, prod
     return lowSucceeds.takeIf { it > 0 }
 }
 
+/**
+ * Signed-out visitors to Dracoti get `<span class="price"><a href=".../my-account/">Log in to view
+ * pricing</a></span>` in place of every price. On search tiles that sits inside the tile's own link, and
+ * since links can't nest, the parser moves it out of `.price` -- so look anywhere in the tile.
+ */
+internal fun isDracotiPriceGated(page: org.jsoup.nodes.Document): Boolean =
+    page.selectFirst(".price a[href*=/my-account], li.product a[href*=/my-account]") != null
+
 suspend fun searchWooCommerce(client: HttpClient, base: String, card: String, qty: Int = 1): List<SearchResult> = coroutineScope {
     val encoded = java.net.URLEncoder.encode(card, "UTF-8")
     val url = "$base/?s=$encoded&post_type=product"
@@ -483,6 +497,14 @@ suspend fun searchWooCommerce(client: HttpClient, base: String, card: String, qt
     val body = resp.bodyAsText()
 
     val soup = Jsoup.parse(body)
+
+    val isDracoti = base == DracotiSession.BASE_URL
+    if (isDracoti && isDracotiPriceGated(soup)) {
+        resp.call.request.headers[HttpHeaders.Cookie]?.let { DracotiSession.onRejected(it) }
+    }
+    // Never probe Dracoti's stock through its cart: signed in, that is the user's real account cart
+    // and the probe would fill it; signed out, nothing there can be added to a cart anyway.
+    val canProbeStock = qty > 1 && !isDracoti
 
     // WooCommerce redirects directly to the product page when there is exactly one result.
     // Detect via the canonical URL tag — WooCommerce always sets it to the actual page URL,
@@ -508,7 +530,7 @@ suspend fun searchWooCommerce(client: HttpClient, base: String, card: String, qt
         // request to this host) only runs when it can actually change the plan: a qty-1
         // need is satisfied by any available listing regardless of its exact stock count.
         val stockQty = WOOCOMMERCE_STOCK_QTY_RE.find(stockEl?.text() ?: "")?.groupValues?.get(1)?.toIntOrNull()
-            ?: if (available && productId != null && qty > 1) probeWooCommerceStock(client, base, productId) else null
+            ?: if (available && productId != null && canProbeStock) probeWooCommerceStock(client, base, productId) else null
         val productUrl = soup.selectFirst("link[rel=canonical]")?.attr("href") ?: url
         // Some TCG-singles WC themes put "Rarity | #Number | Set Name" in the short description.
         val shortDesc = summaryEl.selectFirst(".woocommerce-product-details__short-description")?.text()?.trim()
@@ -571,7 +593,7 @@ suspend fun searchWooCommerce(client: HttpClient, base: String, card: String, qt
     candidates.map { c ->
         async(Dispatchers.IO) {
             sem.withPermit {
-                val stockQty = if (qty > 1 && c in probeCandidates) probeWooCommerceStock(client, base, c.productId!!) else null
+                val stockQty = if (canProbeStock && c in probeCandidates) probeWooCommerceStock(client, base, c.productId!!) else null
                 SearchResult(
                     store = "",
                     card = card,
