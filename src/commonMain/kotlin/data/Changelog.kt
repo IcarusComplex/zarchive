@@ -81,6 +81,12 @@ val CHANGELOG: Map<String, List<String>> = mapOf(
     "1.1.29" to listOf(
         "A.I. Fest searches work again -- they had been failing for every card since the store added extra bot protection to its search page. Its cart button still works as before.",
     ),
+    "1.1.30" to listOf(
+        "Dracoti now only shows prices to signed-in customers, so you can sign in to Dracoti from ZArchive. You log in on Dracoti's own page, and the app never sees your password.",
+        "Searching with Dracoti active while signed out now asks whether to sign in, skip it for now, or remove Dracoti from your stores. You can also sign in or out from the Settings menu.",
+        "Listings without a price are no longer used in order lists, and a note at the top tells you when Dracoti is left out because you're not signed in.",
+        "Dracoti listings now count as one copy each in order lists, because checking its stock would add cards to your real cart.",
+    ),
 )
 
 /**
