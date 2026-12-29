@@ -110,7 +110,10 @@ The originals also still exist in the top-level `resources/` dir (source of trut
     floor), with the constants scraped from the homepage's inline script (Dec 2026 values as fallback). Stock subtracts
     `/api/reserved` holds. Listing URL is `/?q=<name>&set=<set>` (the page applies both on load).
 - **A.I. Fest** (PrestaShop) put a Cloudflare managed challenge on `GET /search` (Dec 2026): every search 403s
-  with `cf-mitigated: challenge`, while the homepage and product pages stay open. Not resolved yet.
+  with `cf-mitigated: challenge`, while the homepage and product pages stay open. `searchPrestaShop` therefore
+  **POSTs** the search form (`controller=search&search_query=…`) to `/search`, which the same controller answers with
+  the identical results page; product pages (cart-ID lookup) and the cart flow are unchanged. Approved by the user.
+  If they extend the challenge to POST, the store needs the Luckshack treatment (link-only) or a real-browser path.
 - MTGGoldfish price comparison was **removed** — SA secondary-market prices don't track USD and we
   don't always match the exact printing.
 

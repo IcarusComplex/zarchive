@@ -834,7 +834,16 @@ private suspend fun resolveBigCommerceStock(client: HttpClient, productUrl: Stri
 suspend fun searchPrestaShop(client: HttpClient, base: String, card: String, qty: Int = 1): List<SearchResult> = coroutineScope {
     val encoded = java.net.URLEncoder.encode(card, "UTF-8")
     val url = "$base/search?controller=search&search_query=$encoded"
-    val resp = client.get(url)
+    // POSTed, not GET (Dec 2026): AI Fest put a Cloudflare managed challenge on GET /search
+    // (403 + `cf-mitigated: challenge` for every query) while the rest of the site, product pages
+    // included, stays open. The same controller answers a form POST with the identical results
+    // page, so the parsing below is unchanged. [url] stays the GET form -- it's only the fallback
+    // listing link, opened in the user's real browser, which can pass the challenge itself.
+    val resp = client.post("$base/search") {
+        contentType(ContentType.Application.FormUrlEncoded)
+        setBody(listOf("controller" to "search", "search_query" to card).formUrlEncode())
+        headers[HttpHeaders.Referrer] = "$base/"
+    }
     checkStatus(resp)
     val body = resp.bodyAsText()
     val soup = Jsoup.parse(body)
