@@ -217,7 +217,7 @@ When a check finds a new listing, you're notified immediately:
 
 Every past check is kept in a **history trail** (visible from the tab) so you can see when it last ran and what it found, even if nothing new turned up.
 
-> **Android battery notice:** Android aggressively kills background apps, so the monitor runs as a low-priority foreground service (a permanent, silent notification while it's on — this is what keeps it alive) rather than relying only on Android's own scheduler. The system still enforces a daily runtime cap on this kind of background service; if it's ever hit, ZArchive stops the monitor cleanly rather than crashing, and it resumes on the next scheduled check or app launch.
+> **Android battery notice:** Android aggressively kills background apps, so the monitor runs as a low-priority foreground service (a permanent, silent notification while it's on — this is what keeps it alive) rather than relying only on Android's own scheduler. The system still enforces a daily runtime cap on this kind of background service; if it's ever hit, ZArchive stops the monitor cleanly rather than crashing, and it resumes on the next scheduled check or app launch. After restarting your phone, open ZArchive once to start the monitor again.
 
 ---
 
@@ -379,7 +379,7 @@ The Warren is excluded by default because it uses a headless browser and is noti
 Check your internet connection and try **Settings → Sync now** again. If it keeps failing, disconnect and reconnect from Settings — this re-runs the Google sign-in from scratch, which clears up most issues (e.g. a revoked or expired permission).
 
 **"Search Monitors stopped checking on Android"**
-Android limits how long a background service can run per day; if your monitor's been on for a long stretch it may pause until the next scheduled check or the next time you open the app. Making sure ZArchive's battery setting is "Unrestricted" (Android Settings → Apps → ZArchive → Battery) helps it survive longer between checks.
+Android limits how long a background service can run per day; if your monitor's been on for a long stretch it may pause until the next scheduled check or the next time you open the app. Making sure ZArchive's battery setting is "Unrestricted" (Android Settings → Apps → ZArchive → Battery) helps it survive longer between checks. If you've restarted your phone, open ZArchive once -- it doesn't start itself at boot.
 
 ---
 

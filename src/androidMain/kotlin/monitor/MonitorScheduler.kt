@@ -15,8 +15,9 @@ private const val UNIQUE_CHECK_NOW_WORK_NAME = "search_monitor_check_now"
 
 /**
  * Reactively enqueues/cancels MonitorWorker's periodic job (called from AndroidApp whenever
- * vm.monitorEnabled/vm.monitorIntervalHours change, or a query edit settles). WorkManager
- * persists periodic work across reboots on its own -- no extra boot receiver needed here.
+ * vm.monitorEnabled/vm.monitorIntervalHours change, or a query edit settles). After
+ * a reboot nothing runs until the app is next opened: the manifest deliberately drops WorkManager's
+ * boot permission (Play Protect heuristics), and WorkManager reschedules its jobs on app start.
  *
  * [restartAnchor] picks the enqueue policy:
  *  - `true` (`CANCEL_AND_REENQUEUE`) restarts the interval countdown from *now* -- matching

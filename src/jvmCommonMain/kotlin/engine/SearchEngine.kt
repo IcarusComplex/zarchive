@@ -19,11 +19,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import network.*
 import java.net.SocketTimeoutException
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
-import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
 
 // ── Throttle profiles ──────────────────────────────────────────────────────────
 
@@ -216,29 +211,26 @@ private fun extractHost(baseUrl: String): String? =
 
 // ── HTTP client ────────────────────────────────────────────────────────────────
 
-// Accept any certificate — small SA stores often have expired/self-signed certs.
-private val permissiveTrustManager = object : X509TrustManager {
-    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
-}
-
-private val permissiveSslContext: SSLContext = SSLContext.getInstance("TLS").apply {
-    init(null, arrayOf<TrustManager>(permissiveTrustManager), SecureRandom())
-}
-
 /**
+ * Certificates are checked normally: every store had a valid one as of Dec 2026, and trusting any
+ * certificate is both unsafe and something malware scanners look for.
+ *
  * [dracotiCookie] builds the client used for Dracoti while signed in: it sends that session cookie
- * to Dracoti only, and keeps normal certificate checks (the permissive trust manager above is fine
- * for public stock pages, but would hand a login session to anyone intercepting the connection).
+ * to Dracoti only.
  */
 fun buildHttpClient(rateLimiter: PerHostRateLimiter, dracotiCookie: String? = null): HttpClient {
     val client = HttpClient(OkHttp) {
         engine {
             config {
-                if (dracotiCookie == null) {
-                    sslSocketFactory(permissiveSslContext.socketFactory, permissiveTrustManager)
-                    hostnameVerifier { _, _ -> true }
+                // Nothing goes out over plain HTTP. Upgraded here rather than in STORES because
+                // listing URLs are saved as keys (pins, hidden listings, monitor history, Drive
+                // sync), so changing three stores' http:// base URLs would orphan that data.
+                addInterceptor { chain ->
+                    val request = chain.request()
+                    chain.proceed(
+                        if (request.isHttps) request
+                        else request.newBuilder().url(request.url.newBuilder().scheme("https").build()).build()
+                    )
                 }
             }
         }

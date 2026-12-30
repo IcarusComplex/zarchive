@@ -122,10 +122,16 @@ The originals also still exist in the top-level `resources/` dir (source of trut
   browser Cloudflare blocks). Give it a real
   `--remote-debugging-port`, never `0`: with `0` Chrome sets `navigator.webdriver` and the human check failed (Dec 2026). Android: a WebView in `ui/DracotiDialogs.kt`.
   - The cookie is a credential: only the dedicated client `runSearch` builds sends it, only to `shop.dracoti.co.za`, with
-    **normal TLS checks** (the shared client trusts any certificate). `Cookie`/`Set-Cookie` are redacted from error details.
+    normal TLS checks. `Cookie`/`Set-Cookie` are redacted from error details.
   - **Never stock-probe Dracoti**: the WooCommerce probe adds to the cart, which signed in is the user's real one.
   - `SearchViewModel.withDracotiPrompt` gates every search entry point; a rejected or expired session prompts again.
     `isDracotiPriceGated` must look in the whole tile, as the nested link gets parsed out of `.price`.
+- **Store connections are always HTTPS with normal certificate checks** (`buildHttpClient`, since 1.1.32; it used to trust any
+  certificate). Three stores keep `http://` base URLs in `STORES` on purpose: listing URLs are saved as keys (pins, hidden
+  listings, monitor history, Drive sync), so the client upgrades the scheme per request instead. Don't "fix" those URLs
+  without migrating saved data.
+- **Play Protect** flagged the Android app as "Harmful app blocked" (Dec 2026, no reason given). Avoid adding back trust-all TLS,
+  cleartext exemptions, or `RECEIVE_BOOT_COMPLETED` (WorkManager's manifest merges it in; ours removes it).
 - MTGGoldfish price comparison was **removed** — SA secondary-market prices don't track USD and we
   don't always match the exact printing.
 

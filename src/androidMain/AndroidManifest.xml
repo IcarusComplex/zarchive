@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Needed to launch Android's package installer on the downloaded update APK (Phase 12). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -20,6 +21,8 @@
          service with a persistent notification is the stronger, OEM-agnostic fallback. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- WorkManager's own manifest adds this back; see the "No boot-completed receiver" note below. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
 
     <application
         android:name="androidapp.ZArchiveApplication"
@@ -27,8 +30,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
-        android:enableOnBackInvokedCallback="true"
-        android:networkSecurityConfig="@xml/network_security_config">
+        android:enableOnBackInvokedCallback="true">
         <!-- configChanges: SearchViewModel lives in a plain Compose `remember` tied to this
              Activity (Phase 13 finding), not a retained-across-recreation ViewModel. Without this,
              Android's default rotation/multi-window-resize behavior destroys and recreates the
@@ -65,7 +67,19 @@
              real device (install-time "harmful app" scan flag). Traded off deliberately: after a
              reboot, monitoring simply resumes next time the app is opened rather than
              automatically, which is a minor gap since reboots are rare relative to normal
-             backgrounding. -->
+             backgrounding. WorkManager reschedules its own jobs at that point too. -->
+        <!-- WorkManager's receiver, minus the BOOT_COMPLETED action it normally listens for. -->
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver"
+            android:directBootAware="false"
+            android:enabled="false"
+            android:exported="false"
+            tools:node="replace">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name="monitor.MonitorForegroundService"
             android:exported="false"

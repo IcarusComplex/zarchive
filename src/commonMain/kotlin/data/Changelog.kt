@@ -87,6 +87,10 @@ val CHANGELOG: Map<String, List<String>> = mapOf(
         "Listings without a price are no longer used in order lists, and a note at the top tells you when Dracoti is left out because you're not signed in.",
         "Dracoti listings now count as one copy each in order lists, because checking its stock would add cards to your real cart.",
     ),
+    "1.1.32" to listOf(
+        "Connections to stores are now always encrypted, and ZArchive checks that each store's security certificate is valid.",
+        "Android: ZArchive no longer asks to run when your phone starts. If you use Search Monitors, open the app once after restarting your phone.",
+    ),
 )
 
 /**
