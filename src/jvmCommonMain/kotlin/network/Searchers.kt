@@ -514,15 +514,18 @@ suspend fun searchWooCommerce(client: HttpClient, base: String, card: String, qt
     if ("/product/" in canonicalUrl) {
         val title = soup.selectFirst("h1.product_title")?.text()?.trim() ?: return@coroutineScope emptyList()
         if (!isRelevant(card, title)) return@coroutineScope emptyList()
-        val priceEl = soup.selectFirst(".price ins") ?: soup.selectFirst(".price")
-        // Scope stock check to the main product summary — related-products lower on the page
-        // also have .stock elements which would give a false out-of-stock reading.
+        // Read everything from the main product only. Related products lower on the page have their
+        // own .price, .stock and data-product_id: a related card on sale once gave a R680 card a
+        // price of R8.50, and the cart button that other card's ID.
+        soup.select(".related, .up-sells, .upsells, .cross-sells").remove()
         val summaryEl = soup.selectFirst("div.summary, .entry-summary") ?: soup
+        val priceEl = summaryEl.selectFirst(".price ins") ?: summaryEl.selectFirst(".price")
         val stockEl = summaryEl.selectFirst(".stock")
         val outOfStock = stockEl?.hasClass("out-of-stock") == true
         val available = !outOfStock
-        val productId = summaryEl.selectFirst("[data-product_id]")?.attr("data-product_id")?.toLongOrNull()
-            ?: soup.selectFirst("[data-product_id]")?.attr("data-product_id")?.toLongOrNull()
+        val productId = summaryEl.selectFirst("[name=add-to-cart]")?.attr("value")?.toLongOrNull()
+            ?: soup.selectFirst("div.product[id^=product-]")?.id()?.removePrefix("product-")?.toLongOrNull()
+            ?: summaryEl.selectFirst("[data-product_id]")?.attr("data-product_id")?.toLongOrNull()
         // WooCommerce's core low-stock-threshold message renders as e.g. "Only 2 left in stock" in
         // this same element -- free when present, but only shows up near the threshold. Otherwise
         // (or if that text isn't there), fall back to the wc-ajax probe for a real number.
