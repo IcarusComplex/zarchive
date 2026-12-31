@@ -89,7 +89,9 @@ val CHANGELOG: Map<String, List<String>> = mapOf(
     ),
     "1.1.32" to listOf(
         "Connections to stores are now always encrypted, and ZArchive checks that each store's security certificate is valid.",
-        "Android: ZArchive no longer asks to run when your phone starts. If you use Search Monitors, open the app once after restarting your phone.",
+    ),
+    "1.1.33" to listOf(
+        "Android: Search Monitors carry on checking by themselves after you restart your phone.",
     ),
 )
 

@@ -130,8 +130,9 @@ The originals also still exist in the top-level `resources/` dir (source of trut
   certificate). Three stores keep `http://` base URLs in `STORES` on purpose: listing URLs are saved as keys (pins, hidden
   listings, monitor history, Drive sync), so the client upgrades the scheme per request instead. Don't "fix" those URLs
   without migrating saved data.
-- **Play Protect** flagged the Android app as "Harmful app blocked" (Dec 2026, no reason given). Avoid adding back trust-all TLS,
-  cleartext exemptions, or `RECEIVE_BOOT_COMPLETED` (WorkManager's manifest merges it in; ours removes it).
+- **Play Protect** flagged the Android app as "Harmful app blocked" (Dec 2026, no reason given). 1.1.32 removed
+  trust-all TLS, the cleartext exemption and WorkManager's merged `RECEIVE_BOOT_COMPLETED`; the warning stayed. 1.1.33 restored
+  the boot permission so monitor checks resume after a reboot. Keep the TLS changes regardless.
 - MTGGoldfish price comparison was **removed** — SA secondary-market prices don't track USD and we
   don't always match the exact printing.
 

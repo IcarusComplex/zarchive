@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Needed to launch Android's package installer on the downloaded update APK (Phase 12). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -21,8 +20,6 @@
          service with a persistent notification is the stronger, OEM-agnostic fallback. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <!-- WorkManager's own manifest adds this back; see the "No boot-completed receiver" note below. -->
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
 
     <application
         android:name="androidapp.ZArchiveApplication"
@@ -61,25 +58,11 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- No boot-completed receiver: RECEIVE_BOOT_COMPLETED plus an auto-restarting foreground
-             service is a heavily-weighted combination in Play Protect's malware heuristics, and a
-             sideloaded/unsigned APK has no publisher reputation to offset it; confirmed on a
-             real device (install-time "harmful app" scan flag). Traded off deliberately: after a
-             reboot, monitoring simply resumes next time the app is opened rather than
-             automatically, which is a minor gap since reboots are rare relative to normal
-             backgrounding. WorkManager reschedules its own jobs at that point too. -->
-        <!-- WorkManager's receiver, minus the BOOT_COMPLETED action it normally listens for. -->
-        <receiver
-            android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver"
-            android:directBootAware="false"
-            android:enabled="false"
-            android:exported="false"
-            tools:node="replace">
-            <intent-filter>
-                <action android:name="android.intent.action.TIME_SET" />
-                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
-            </intent-filter>
-        </receiver>
+        <!-- No boot receiver of our own: WorkManager's manifest merges in RECEIVE_BOOT_COMPLETED and
+             its own receiver, which reschedules the periodic monitor job after a reboot. The
+             foreground service resumes the next time the app is opened. 1.1.32 stripped both to try
+             to clear Play Protect's "harmful app" warning; it made no difference, so 1.1.33 put
+             them back. -->
         <service
             android:name="monitor.MonitorForegroundService"
             android:exported="false"
