@@ -5,6 +5,7 @@ import data.PlatformPaths
 import data.SearchResult
 import data.isRelevant
 import data.parsePrice
+import data.preferExactMatches
 import engine.CART_MUTATION_ATTR
 import io.ktor.client.*
 import io.ktor.client.request.*
@@ -1164,6 +1165,100 @@ suspend fun searchAethervault(client: HttpClient, base: String, card: String, qt
         page++
     } while (cursor != null && page < AETHERVAULT_MAX_PAGES)
     return out
+}
+
+// ── Mirage Gaming (custom Next.js shop, Dec 2026; Andres Side Hustle before that) ───────────────
+//
+// /search?q= renders client-side, but its results are embedded in the page as Next.js "flight" data
+// (`self.__next_f.push([1,"..."])` strings). robots.txt disallows /api/, so only public pages are
+// read. The search is a literal substring match over name, set and description, sorted by name, 20
+// per page, and lists in-stock products only. It covers every game and comic the shop sells.
+private const val MIRAGE_PAGE_SIZE = 20
+private const val MIRAGE_MAX_PAGES = 5
+private const val MIRAGE_STOCK_PAGE_LIMIT = 3
+private val MIRAGE_FLIGHT_RE = Regex("""self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*+")]\)""")
+private val MIRAGE_COUNT_RE = Regex(""""children":"(\d[\d\s,.\u00A0]*|No) results? for """)
+private val MIRAGE_TILE_RE = Regex(""""href":"/products/([^"]+)"""")
+private val MIRAGE_NAME_RE = Regex(""""alt":("(?:[^"\\]|\\.)*+")""")
+private val MIRAGE_PRICE_RE = Regex(""""className":"([^"]*)","children":"(R[\s\u00A0]?\d[^"]*)"""")
+private val MIRAGE_STOCK_RE = Regex(""""stockQuantity":(\d+)""")
+private val MIRAGE_OTHER_GAME_RE = Regex(
+    """(?i)yu-?gi-?oh|pokemon|one-piece|digimon|lorcana|flesh-and-blood|\([A-Z0-9]{3,4}-[A-Z]{2,3}\d{2,3}\)"""
+)
+private val MIRAGE_SET_END_RE = Regex("""-\(|-\d| — | - | \(""")
+
+private fun mirageFlightData(html: String): String =
+    MIRAGE_FLIGHT_RE.findAll(html).joinToString("") { Json.parseToJsonElement(it.groupValues[1]).jsonPrimitive.content }
+
+/**
+ * Names come as "Card - Set-(146)-Foil", "Card — Set (M10) — Common" or "card-set-390-foil". Returns
+ * the title as "Card - rest", which is what normalizeCardName understands, plus the set name.
+ */
+internal fun mirageTitle(card: String, name: String): Pair<String, String?> {
+    val spaced = Regex(" [-–—] ").find(name)
+    val afterCard = if (name.startsWith(card, ignoreCase = true)) name.substring(card.length) else ""
+    val (head, rest) = when {
+        spaced != null -> name.substring(0, spaced.range.first) to name.substring(spaced.range.last + 1)
+        // Only trust a bare hyphen right after the searched name; card names contain hyphens too.
+        afterCard.trimStart().startsWith("-") -> name.take(card.length) to afterCard.trimStart(' ', '-')
+        else -> return name to null
+    }
+    val setEnd = MIRAGE_SET_END_RE.find(rest)?.range?.first ?: rest.length
+    return "${head.trim()} - ${rest.trim()}" to rest.substring(0, setEnd).trim().takeIf { it.length >= 3 && !it.startsWith("(") }
+}
+
+suspend fun searchMirageGaming(client: HttpClient, base: String, card: String, qty: Int = 1): List<SearchResult> {
+    val out = mutableListOf<SearchResult>()
+    // A double-faced card is listed under its front face or the full name; the front matches both.
+    val query = card.substringBefore(" // ").trim()
+    var page = 1
+    do {
+        val resp = client.get("$base/search") {
+            parameter("q", query)
+            if (page > 1) parameter("page", page)
+        }
+        checkStatus(resp)
+        val data = mirageFlightData(resp.bodyAsText())
+        // Every results page states its count. Without it the layout has changed: report an error
+        // rather than letting it pass as "not stocked".
+        val count = MIRAGE_COUNT_RE.find(data)?.groupValues?.get(1) ?: error("Mirage Gaming's search page has changed")
+        val total = count.filter { it.isDigit() }.toIntOrNull() ?: 0
+
+        val tiles = MIRAGE_TILE_RE.findAll(data).toList()
+        tiles.forEachIndexed { i, tile ->
+            val slug = tile.groupValues[1]
+            val body = data.substring(tile.range.last, tiles.getOrNull(i + 1)?.range?.first ?: data.length)
+            val name = MIRAGE_NAME_RE.find(body)?.let { Json.parseToJsonElement(it.groupValues[1]).jsonPrimitive.content } ?: return@forEachIndexed
+            if (MIRAGE_OTHER_GAME_RE.containsMatchIn(slug) || MIRAGE_OTHER_GAME_RE.containsMatchIn(name)) return@forEachIndexed
+            val (title, setName) = mirageTitle(query, name)
+            if (!isRelevant(query, title)) return@forEachIndexed
+            val price = MIRAGE_PRICE_RE.findAll(body).firstOrNull { "line-through" !in it.groupValues[1] }?.groupValues?.get(2)
+            out += SearchResult(
+                store = "",
+                card = card,
+                title = title,
+                priceZar = price?.let { parsePrice(it.replace('\u00A0', ' ')) },
+                available = true,
+                url = "$base/products/$slug",
+                note = availabilityNote(true),
+                setHint = setName,
+            )
+        }
+        page++
+    } while (tiles.isNotEmpty() && (page - 1) * MIRAGE_PAGE_SIZE < total && page <= MIRAGE_MAX_PAGES)
+
+    val results = out.distinctBy { it.url }
+    if (qty <= 1) return results
+    // Stock counts are only on the product pages, so look them up only when several copies are wanted.
+    val toCheck = preferExactMatches(card, results).sortedBy { it.priceZar ?: Double.MAX_VALUE }
+        .take(MIRAGE_STOCK_PAGE_LIMIT).map { it.url }.toSet()
+    return results.map { r ->
+        if (r.url !in toCheck) return@map r
+        val resp = client.get(r.url)
+        checkStatus(resp)
+        val stock = MIRAGE_STOCK_RE.find(mirageFlightData(resp.bodyAsText()))?.groupValues?.get(1)?.toIntOrNull()
+        r.copy(stockQty = stock)
+    }
 }
 
 // ── Chunky's Vault (static inventory JSON, Dec 2026) ─────────────────────────────────────────────

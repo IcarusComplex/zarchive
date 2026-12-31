@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import data.STORES
 import data.SearchResult
 import data.SettingsStore
+import data.currentStoreNames
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -56,8 +57,7 @@ class MonitorWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
         val query = SettingsStore.getSetting("monitorCardQuery", "")
         val ignoreBasicLands = SettingsStore.getSettingBoolean("ignoreBasicLands", true)
-        val disabledStores = SettingsStore.getSetting("monitorDisabledStores", "")
-            .split(",").filter { it.isNotBlank() }.toSet()
+        val disabledStores = currentStoreNames(SettingsStore.getSetting("monitorDisabledStores", "").split(","))
         val enabledStores = STORES.keys.filter { it !in disabledStores }.toSet()
 
         val seenKeys: MutableSet<String> = runCatching {

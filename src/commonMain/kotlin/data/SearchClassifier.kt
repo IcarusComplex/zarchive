@@ -34,7 +34,7 @@ object SearchClassifier {
     private fun browsingWeight(platform: Platform): Double = when (platform) {
         Platform.SHOPIFY, Platform.WOOCOMMERCE, Platform.WC_STORE_API, Platform.BIGCOMMERCE,
         Platform.PRESTASHOP, Platform.UNTAPPED_API, Platform.AETHERVAULT_API, Platform.OPENCART,
-        Platform.WARREN_API -> 1.0
+        Platform.WARREN_API, Platform.MIRAGE_GAMING -> 1.0
         // Chunky's Vault downloads its whole inventory once per session and matches every card
         // locally -- a 1-card and an 80-card search cost it the same 3 requests.
         Platform.CHUNKYS_VAULT,
@@ -51,6 +51,8 @@ object SearchClassifier {
     // recalibrate downward per-platform only once real testing confirms it's safe to.
     private fun probeWeight(platform: Platform): Double = when (platform) {
         Platform.SHOPIFY, Platform.WOOCOMMERCE, Platform.WC_STORE_API -> 7.0
+        // Reads stock off up to 3 product pages; no cart requests involved.
+        Platform.MIRAGE_GAMING -> 3.0
         else -> 0.0
     }
 

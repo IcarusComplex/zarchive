@@ -13,7 +13,7 @@ plugins {
 }
 
 group = "co.za.mtg"
-version = "1.1.33"
+version = "1.1.34"
 
 repositories {
     mavenCentral()

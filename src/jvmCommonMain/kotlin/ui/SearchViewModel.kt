@@ -9,6 +9,7 @@ import data.SearchResult
 import data.SearchResultRepo
 import data.STORES
 import data.SettingsStore
+import data.currentStoreNames
 import data.isInStockWithoutPrice
 import data.luckshackSearchUrl
 import engine.runSearch
@@ -180,7 +181,7 @@ class SearchViewModel(
     private fun loadEnabledStores(): Set<String> {
         val raw = SettingsStore.getSetting("disabledStores", "").ifBlank { null }
         return if (raw != null) {
-            val disabled = raw.split(",").filter { it.isNotBlank() }.toSet()
+            val disabled = currentStoreNames(raw.split(","))
             STORES.keys.filter { it !in disabled }.toSet()
         } else {
             val warrenOn = SettingsStore.getSettingBoolean("includeWarren", true)
@@ -193,7 +194,7 @@ class SearchViewModel(
     // only the buying plan narrows -- so excluding a store and putting it back is instant, and the
     // effect on the totals can be compared without paying for another search.
     private var excludedOrderStoresState: Set<String> by mutableStateOf(
-        SettingsStore.getSetting("orders.excludedStores", "").split("\n").filter { it.isNotBlank() }.toSet()
+        currentStoreNames(SettingsStore.getSetting("orders.excludedStores", "").split("\n"))
     )
     var excludedOrderStores: Set<String>
         get() = excludedOrderStoresState
@@ -392,8 +393,7 @@ class SearchViewModel(
     }
 
     private fun loadMonitorStores(): Set<String> {
-        val disabled = SettingsStore.getSetting("monitorDisabledStores", "")
-            .split(",").filter { it.isNotBlank() }.toSet()
+        val disabled = currentStoreNames(SettingsStore.getSetting("monitorDisabledStores", "").split(","))
         return STORES.keys.filter { it !in disabled }.toSet()
     }
 

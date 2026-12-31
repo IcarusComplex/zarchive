@@ -94,7 +94,7 @@ The originals also still exist in the top-level `resources/` dir (source of trut
   auto-focuses on launch. The **searched card names** are also resolved up front (keyed by the card
   name) so the summary / order-list / thumbnails **fall back** to the card's art (`images[card]`) when
   a messy listing title fails to resolve its own printing.
-- **Search-only platforms (no auto-cart):** two custom storefronts have no URL/endpoint to pre-fill a cart, so
+- **Search-only platforms (no auto-cart):** three custom storefronts have no URL/endpoint to pre-fill a cart, so
   they never get a cart button (the cart buttons are gated on an explicit platform list in `StoreOrderCard`):
   - **GreedyGold → `Platform.AETHERVAULT_API`** (`searchAethervault`): relaunched Dec 2026 off Shopify onto
     `greedygold.com` (the old `.co.za` 308-redirects). Searches go to the cross-origin Aethervault API (needs
@@ -109,6 +109,12 @@ The originals also still exist in the top-level `resources/` dir (source of trut
     (`ZAR_MULTIPLIER`, `FOREIGN_PRICE_FACTOR` for non-English except `FOREIGN_DISCOUNT_EXCLUDED_SETS`, `MIN_CARD_RAND`
     floor), with the constants scraped from the homepage's inline script (Dec 2026 values as fallback). Stock subtracts
     `/api/reserved` holds. Listing URL is `/?q=<name>&set=<set>` (the page applies both on load).
+  - **Mirage Gaming → `Platform.MIRAGE_GAMING`** (`searchMirageGaming`): Andres Side Hustle renamed and moved off WooCommerce
+    onto a custom Next.js shop (Dec 2026). robots.txt disallows `/api/`, so we read the public `/search?q=` page, whose results
+    sit in its `self.__next_f` script data. In-stock only, literal substring match, 20 per page, all games mixed (others are
+    filtered by slug/card code). Stock counts need the product page, fetched only for qty > 1. A page without its results count
+    throws, so a redesign shows as an error and not "not stocked", which is how the old searcher hid this move.
+    Its cart is a JS-only POST. Renamed stores go in `RENAMED_STORES` (`Models.kt`): settings save stores by name.
 - **A.I. Fest** (PrestaShop) put a Cloudflare managed challenge on `GET /search` (Dec 2026): every search 403s
   with `cf-mitigated: challenge`, while the homepage and product pages stay open. `searchPrestaShop` therefore
   **POSTs** the search form (`controller=search&search_query=…`) to `/search`, which the same controller answers with
@@ -151,6 +157,7 @@ The originals also still exist in the top-level `resources/` dir (source of trut
 | **WC Store API** | `short_description` + `sku` JSON fields | `short_description`: last `\|` segment if ≥ 2 pipes, or full text if ≤ 60 chars; otherwise `sku` field (e.g. `"RVR-347"`) which `PAREN_SET_CODE_RE` resolves to a set code | The Hidden Realm (**disabled** Dec 2026 — in maintenance mode; commented out of `STORES`, `KNOWN_PLATFORMS` entry kept); SKU is the reliable fallback — `short_description` contains card mechanic text, not set info |
 | **WooCommerce HTML** | Product page HTML (redirect case + list tiles) | `.woocommerce-product-details__short-description` last `\|` segment | Only if text contains ≥ 2 pipes; null otherwise |
 | **Aethervault API** | `api.aethervault.co.za/.../products` JSON items | `setCode` field (authoritative Scryfall code), also written into the title as `[CODE]` | GreedyGold (relaunched on greedygold.com, Dec 2026) |
+| **Mirage Gaming** | Product name in the search page data | Set name between the card name and `-(num)` / `(CODE)` | `mirageTitle`; also rewrites the title to `Card - rest` |
 | **Chunky's Vault** | `inventory-c.json` `set` column (via its lookup table) | Full Scryfall-style set name, also written into the title as `[Set Name]` | Deckbox-synced inventory |
 | **Warren (headless)** | `product_name` field | Not needed — `product_name` is always `"Card Name - Set Name"` | `DASH_SUFFIX_RE` in `extractSetNameHint` handles it |
 | **CardCache (Shopify)** | Title text `[SET - #N]` | Set code extracted by `SET_CODE_RE` | No `setHint` needed; title format is sufficient |
@@ -207,6 +214,8 @@ These were the hard-won fixes — keep them:
   detects European decimal format (`\d,\d{2}` ending) and parses it correctly — otherwise `R30,00`
   was read as `R3000`. Also prefer the sale price: select `.price ins` (sale) before `.price`
   (which includes the struck-through original `<del>`).
+- **WooCommerce product page** (a one-match search redirects there): read price, stock and ID from the main product only.
+  Related products carry their own; one on sale made a R680 card R8.50 and put the wrong card in the cart (fixed 1.1.34).
 - `parsePrice` lives in `data/Models.kt`; treat it as the single source of truth for ZAR parsing.
 
 ### Results UI behaviours

@@ -47,7 +47,7 @@ fun SearchResult.reconcileZeroStock(): SearchResult =
     if (stockQty == 0) copy(available = false, stockQty = null, note = "Out of stock") else this
 
 
-enum class Platform { SHOPIFY, WOOCOMMERCE, WC_STORE_API, OPENCART, BIGCOMMERCE, PRESTASHOP, WARREN_API, UNTAPPED_API, AETHERVAULT_API, CHUNKYS_VAULT, BROWSER, UNKNOWN, UNREACHABLE }
+enum class Platform { SHOPIFY, WOOCOMMERCE, WC_STORE_API, OPENCART, BIGCOMMERCE, PRESTASHOP, WARREN_API, UNTAPPED_API, AETHERVAULT_API, CHUNKYS_VAULT, MIRAGE_GAMING, BROWSER, UNKNOWN, UNREACHABLE }
 
 val STORES: Map<String, String> = linkedMapOf(
     "A.I. Fest"              to "https://store.ai-fest.co.za",
@@ -58,7 +58,7 @@ val STORES: Map<String, String> = linkedMapOf(
     "The Warren"             to "https://thewarren.co.za",
     "Underworld Connections" to "http://www.underworldconnections.co.za",
     "The Trade Inn"          to "https://thetradeinn.co.za",
-    "Andres Side Hustle"     to "https://www.andressidehustle.co.za",
+    "Mirage Gaming"          to "https://miragegaming.co.za",
     "The Card Cache"         to "https://cardcache.co.za",
     "Knightly Gaming"        to "https://www.knightlygaming.co.za",
     // The Hidden Realm is in maintenance mode (Dec 2026) -- disabled until it's back. Its
@@ -74,6 +74,12 @@ val STORES: Map<String, String> = linkedMapOf(
     "Untapped Potential TCG" to "https://untappedpotentialtcg.co.za",
     "Chunky's Vault"         to "https://chunkysvault.co.za",
 )
+
+/** Stores that changed name. Settings save stores by name, so old names are translated on load. */
+private val RENAMED_STORES = mapOf("Andres Side Hustle" to "Mirage Gaming")
+
+fun currentStoreNames(saved: Iterable<String>): Set<String> =
+    saved.filter { it.isNotBlank() }.map { RENAMED_STORES[it] ?: it }.toSet()
 
 // Luckshack is Cloudflare-protected and we don't scrape its stock — it's surfaced only as a
 // per-card convenience link (outside the normal results), never as a search result or store.
@@ -102,6 +108,9 @@ val KNOWN_PLATFORMS: Map<String, Platform> = mapOf(
     // Chunky's Vault publishes its whole (Deckbox-synced) inventory as one static JSON file and
     // takes orders over WhatsApp -- see network.searchChunkysVault. Search only, no cart.
     "https://chunkysvault.co.za"             to Platform.CHUNKYS_VAULT,
+    // Mirage Gaming (Andres Side Hustle until Dec 2026) replaced its WooCommerce shop with a custom
+    // Next.js one -- see network.searchMirageGaming. Search only: its cart is a JS-only POST.
+    "https://miragegaming.co.za"             to Platform.MIRAGE_GAMING,
     // Shopify stores (verified 2026-06)
     "http://d20battleground.co.za"           to Platform.SHOPIFY,
     "https://thetradeinn.co.za"              to Platform.SHOPIFY,
@@ -115,7 +124,6 @@ val KNOWN_PLATFORMS: Map<String, Platform> = mapOf(
     "https://thecantina.co.za"               to Platform.SHOPIFY,
     "http://www.underworldconnections.co.za" to Platform.SHOPIFY,
     // WooCommerce stores (verified 2026-06)
-    "https://www.andressidehustle.co.za"     to Platform.WOOCOMMERCE,
     "https://shop.dracoti.co.za"             to Platform.WOOCOMMERCE,
     "http://www.geekhome.co.za"              to Platform.WOOCOMMERCE,
 )

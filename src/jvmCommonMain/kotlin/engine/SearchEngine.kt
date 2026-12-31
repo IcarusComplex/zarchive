@@ -436,6 +436,7 @@ suspend fun checkStore(
         Platform.UNTAPPED_API -> ::searchUntappedPotential
         Platform.AETHERVAULT_API -> ::searchAethervault
         Platform.CHUNKYS_VAULT -> ::searchChunkysVault
+        Platform.MIRAGE_GAMING -> ::searchMirageGaming
         else                  -> { _, _, _, _ -> emptyList() }
     }
 

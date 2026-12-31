@@ -93,6 +93,10 @@ val CHANGELOG: Map<String, List<String>> = mapOf(
     "1.1.33" to listOf(
         "Android: Search Monitors carry on checking by themselves after you restart your phone.",
     ),
+    "1.1.34" to listOf(
+        "Fixed: a card could show the price of a different card when a store had only one match for it, for example R8,50 instead of R680 at Dracoti. The cart button could also add that other card, so check your cart if you used it recently.",
+        "Andres Side Hustle is now Mirage Gaming, with a new website. ZArchive can search it again, after showing its cards as not stocked since the move. It's search-only for now: add the cards yourself from each listing.",
+    ),
 )
 
 /**
